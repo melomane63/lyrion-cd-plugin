@@ -63,6 +63,27 @@ Lyrion: Podešavanja, Dodaci, **AudioCD**.
 
 FLAC nivo kompresije nema: `cyanrip` uvek koristi najjaču.
 
+## Snimanje (rip)
+Pritisnite **Rip** na stranici plugina (ili u Material-u). Album se snima `cyanrip`-om u FLAC (najjača kompresija), sa tagovima iz MusicBrainz-a (album, izvođači, naslovi, MusicBrainz ID-jevi) i ugrađenim omotom. Dok se snima, drajv ne radi ništa drugo: ponudi se da se reprodukcija sa diska prvo zaustavi.
+
+| Profil | Šta radi | Kada |
+|---|---|---|
+| `fast` | bez provere grešaka (paranoia isključena) | čisti diskovi, kad je važna brzina |
+| `balanced` (podrazumevano) | puna provera grešaka, 1 ponovni pokušaj | većina diskova |
+| `secure` | provera grešaka, 5 ponovnih pokušaja, čitanje na 8x | izgrebani ili teški diskovi |
+
+Posle snimanja svaka pesma se proverava u bazi **AccurateRip**, koja čuva kontrolne zbirove istog diska koji su snimili drugi ljudi. Poklapanje znači da je snimak bit po bit isti kao njihov. „Nije nađeno” znači samo da to izdanje još niko nije prijavio; to nije greška.
+
+**Ofset drajva.** Svaki model drajva čita zvuk nekoliko semplova ranije ili kasnije. AccurateRip može da potvrdi snimak tek kad je taj ofset ispravljen, pa ga jednom upišite u podešavanja (**Drive offset**). Da biste ga našli, ubacite neki poznat komercijalni CD (koji je u AccurateRip-u), zaustavite reprodukciju sa diska u Lyrionu i na serveru pokrenite:
+
+```bash
+sudo cyanrip -d /dev/cdrom -f
+```
+
+`cyanrip` pročita nekoliko pesama, uporedi ih sa AccurateRip-om i ispiše ofset (na primer `+6`); taj broj upišite u podešavanja. Drajv možete potražiti i u [AccurateRip listi ofseta](http://www.accuraterip.com/driveoffsets.htm). Ako posle snimanja AccurateRip nađe disk, a nijedna pesma se ne poklopi, plugin to javi: ofset nedostaje ili je pogrešan.
+
+Gotovi snimci idu u folder za snimke (ispod). **Premesti u biblioteku** zatim stavlja album gde izaberete, a Lyrion skenira samo taj folder.
+
 ## Gde idu snimci
 Folder za snimke se traži ovim redom:
 1. podešavanje **Folder za snimke**, ako je upisano;

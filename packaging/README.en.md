@@ -63,6 +63,27 @@ Lyrion: Settings, Plugins, **AudioCD**.
 
 There is no FLAC compression level: `cyanrip` always uses the maximum.
 
+## Ripping
+Press **Rip** on the plugin page (or in Material). The album is ripped with `cyanrip` to FLAC (maximum compression), with tags from MusicBrainz (album, artists, track titles, MusicBrainz IDs) and the cover embedded. While it rips, the drive does nothing else: playback from the disc is offered to stop first.
+
+| Profile | What it does | When to use it |
+|---|---|---|
+| `fast` | no error checking (paranoia off) | clean discs, when speed matters |
+| `balanced` (default) | full error checking, 1 retry | most discs |
+| `secure` | error checking, 5 retries, read at 8x | scratched or difficult discs |
+
+After the rip every track is checked against the **AccurateRip** database, which holds checksums of the same disc ripped by other people. A match means the rip is bit-identical to theirs. "Not found" only means nobody has submitted that pressing yet; it is not an error.
+
+**Drive offset.** Every drive model reads audio a few samples early or late. AccurateRip can only match when this read offset is corrected, so set it once in Settings (**Drive offset**). To find it, put in a well-known commercial CD (one that is in AccurateRip), stop playback from the disc in Lyrion, and run on the server:
+
+```bash
+sudo cyanrip -d /dev/cdrom -f
+```
+
+`cyanrip` reads a few tracks, compares them with AccurateRip and prints the offset (for example `+6`); enter that number in Settings. You can also look the drive up in the [AccurateRip drive offset list](http://www.accuraterip.com/driveoffsets.htm). If after a rip the disc is found in AccurateRip but no track matches, the plugin says so: the offset is missing or wrong.
+
+Finished rips land in the rips folder (below). **Move to library** then puts the album where you choose and Lyrion scans just that folder.
+
 ## Where rips go
 The rips folder is looked up in this order:
 1. the **Rips folder** setting, if set;

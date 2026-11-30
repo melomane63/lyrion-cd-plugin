@@ -35,6 +35,16 @@ Without it the plugin checks the drive every few seconds instead.
 
 Requirements: Lyrion Music Server on Linux (Debian or Ubuntu; the one-command installer needs the `lyrionmusicserver` package), an optical drive on the server.
 
+## Ripping in short
+
+Profiles `fast`, `balanced` (default) and `secure`; every rip is checked against AccurateRip. For AccurateRip to match, set your drive's read offset once in Settings (**Drive offset**). Find it with a well-known commercial CD in the drive (playback from the disc stopped):
+
+```bash
+sudo cyanrip -d /dev/cdrom -f
+```
+
+and enter the printed number (e.g. `+6`). More in the [full guide](packaging/README.en.md#ripping).
+
 Full guide: [packaging/README.en.md](packaging/README.en.md). Uputstvo na srpskom: [packaging/README.md](packaging/README.md).
 
 License: GPL-2.0.
