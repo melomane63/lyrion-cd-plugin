@@ -4,7 +4,7 @@ A plugin that turns a Lyrion Music Server with an optical drive into a proper CD
 
 <img src="docs/audiocd-page.jpg" alt="AudioCD page: CD-player display, track waveform, controls and track list" width="600">
 
-*The plugin page while a CD plays: CD-player display, the track's waveform (click to seek) and the track list. The cover is replaced by the plugin's generic disc image for this screenshot.*
+*The plugin page while a CD plays: CD-player display, the track's waveform (click to seek) and the track list. Normally the album cover is shown here (from the Cover Art Archive); for this screenshot it was replaced by the plugin's generic disc image, for copyright reasons.*
 
 With the [Cast Now Playing](https://github.com/nas963/lyrion-cast-nowplaying) plugin the same display appears on the TV:
 
@@ -12,15 +12,28 @@ With the [Cast Now Playing](https://github.com/nas963/lyrion-cast-nowplaying) pl
 
 *Album on the TV picture: Nine Inch Nails – Ghosts I–IV ([CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/us/)).*
 
-Install with one command, on the server:
+## Install
+
+1. In Lyrion, **Settings > Manage Plugins**, add this repository at the bottom of the page, enable **AudioCD** and restart Lyrion. Updates then come through Lyrion like for any other plugin.
+   ```
+   https://nas963.github.io/lyrion-cd-plugin/repo.xml
+   ```
+2. Once, on the server: install the tools and let Lyrion read the drive.
+   ```bash
+   sudo apt install cyanrip cd-paranoia flac libcdio-utils eject
+   sudo usermod -aG cdrom squeezeboxserver && sudo systemctl restart lyrionmusicserver
+   ```
+   The plugin page tells you if something is still missing, with the command to run.
+
+Optional, for instant disc detection: the system part (udev rule and a small notify service) with one command. It also does step 2 and can install the plugin itself, so it can replace both steps:
 
 ```bash
 curl -fsSL https://github.com/nas963/lyrion-cd-plugin/releases/latest/download/get.sh | sudo bash
 ```
 
-After that Lyrion updates the plugin itself from the repository `https://nas963.github.io/lyrion-cd-plugin/repo.xml`, like any other plugin.
+Without it the plugin checks the drive every few seconds instead.
 
-Requirements: Lyrion Music Server 9.x on Debian or Ubuntu (installed as a package), an optical drive, and the packages `cyanrip cd-paranoia flac libcdio-utils eject curl`.
+Requirements: Lyrion Music Server on Linux (Debian or Ubuntu; the one-command installer needs the `lyrionmusicserver` package), an optical drive on the server.
 
 Full guide: [packaging/README.en.md](packaging/README.en.md). Uputstvo na srpskom: [packaging/README.md](packaging/README.md).
 

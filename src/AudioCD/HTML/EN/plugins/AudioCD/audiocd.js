@@ -314,7 +314,8 @@
       if (miss.length) {
         items.push({
           cls: 'banner warn',
-          text: t('UI_MISSING_TOOLS', [miss.map(function (m) { return m.tool + (m.package && m.package !== m.tool ? ' (' + m.package + ')' : ''); }).join(', ')])
+          text: t('UI_MISSING_TOOLS', [miss.map(function (m) { return m.tool + (m.package && m.package !== m.tool ? ' (' + m.package + ')' : ''); }).join(', '),
+            miss.map(function (m) { return m.package || m.tool; }).join(' ')])
         });
       }
     }

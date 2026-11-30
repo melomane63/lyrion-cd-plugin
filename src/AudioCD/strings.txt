@@ -411,8 +411,8 @@ PLUGIN_AUDIOCD_UI_BUSY_PROCESS
 	SR	proces se još gasi
 
 PLUGIN_AUDIOCD_UI_MISSING_TOOLS
-	EN	Missing tools: {0}. Install the packages and reload this page.
-	SR	Nedostaju alati: {0}. Instalirajte pakete i ponovo učitajte stranicu.
+	EN	Missing tools: {0}. Install them on the server (sudo apt install {1}) and reload this page.
+	SR	Nedostaju alati: {0}. Instalirajte ih na serveru (sudo apt install {1}) i ponovo učitajte stranicu.
 
 PLUGIN_AUDIOCD_UI_OFFLINE
 	EN	The server does not answer.
@@ -559,8 +559,8 @@ PLUGIN_AUDIOCD_ERR_TIMEOUT
 	SR	Premeštanje je trajalo predugo i prekinuto je.
 
 PLUGIN_AUDIOCD_ERR_PERMISSION
-	EN	No permission to read the CD drive. The server user must be in the "cdrom" group.
-	SR	Nema dozvole za čitanje CD drajva. Korisnik servera mora biti u grupi "cdrom".
+	EN	No permission to read the CD drive. Run once on the server: sudo usermod -aG cdrom squeezeboxserver && sudo systemctl restart lyrionmusicserver
+	SR	Nema dozvole za čitanje CD drajva. Pokrenite jednom na serveru: sudo usermod -aG cdrom squeezeboxserver && sudo systemctl restart lyrionmusicserver
 
 PLUGIN_AUDIOCD_ERR_IO
 	EN	The drive reported an error.
@@ -687,8 +687,8 @@ PLUGIN_AUDIOCD_SET_POLLING
 	SR	Povremeno proveri drajv
 
 PLUGIN_AUDIOCD_SET_POLLING_DESC
-	EN	Fallback when the udev rule is not installed.
-	SR	Rezerva kad udev pravilo nije instalirano.
+	EN	Fallback when the udev rule is not installed. For instant disc detection, install the system part once on the server: curl -fsSL https://github.com/nas963/lyrion-cd-plugin/releases/latest/download/get.sh | sudo bash
+	SR	Rezerva kad udev pravilo nije instalirano. Za trenutno prepoznavanje diska instalirajte jednom na serveru sistemski deo: curl -fsSL https://github.com/nas963/lyrion-cd-plugin/releases/latest/download/get.sh | sudo bash
 
 PLUGIN_AUDIOCD_SET_DIRECT_PLAY
 	EN	Direct playback (no disc buffering)

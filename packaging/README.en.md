@@ -12,28 +12,29 @@ A plugin that turns a Lyrion server with an optical drive into a proper CD playe
 The UI language follows the Lyrion language (Serbian or English).
 
 ## Requirements
-- Lyrion Music Server 9.x on Debian or Ubuntu, installed as a package (`lyrionmusicserver` service).
-- An optical drive visible to the system, usually `/dev/cdrom`.
-- Packages: `cyanrip`, `cd-paranoia`, `flac`, `libcdio-utils` (provides `cd-info`), `eject`, `curl`.
-
-The installer does not install packages itself. If something is missing, it prints the exact command:
-
-```bash
-sudo apt install cyanrip cd-paranoia flac libcdio-utils eject curl
-```
+- Lyrion Music Server on Linux (Debian or Ubuntu; the one-command installer needs the `lyrionmusicserver` package).
+- An optical drive on the server visible to the system, usually `/dev/cdrom`.
+- Packages: `cyanrip`, `cd-paranoia`, `flac`, `libcdio-utils` (provides `cd-info`), `eject`.
 
 ## Install and update
-On the server, over SSH:
+1. In Lyrion, **Settings → Plugins**: add the repository at the bottom of the page, enable **AudioCD** and restart Lyrion.
+   ```
+   https://nas963.github.io/lyrion-cd-plugin/repo.xml
+   ```
+2. Once, on the server: the tools and permission to read the drive.
+   ```bash
+   sudo apt install cyanrip cd-paranoia flac libcdio-utils eject
+   sudo usermod -aG cdrom squeezeboxserver && sudo systemctl restart lyrionmusicserver
+   ```
+   If something is missing, the plugin page says so, with the command to run.
+
+**System part (optional):** a udev rule and a small service that tell Lyrion when a disc is inserted or removed, so the disc is picked up at once. Without them the plugin checks the drive every 2 seconds. It is installed with one command, which also does step 2 and can install the plugin itself (it replaces both steps):
 
 ```bash
 curl -fsSL https://github.com/nas963/lyrion-cd-plugin/releases/latest/download/get.sh | sudo bash
 ```
 
-If it reports that `curl` or `python3` is missing: `sudo apt install curl python3`.
-
-The command downloads the latest release, verifies it and runs the installer. You only need it once.
-
-The installer puts the plugin where Lyrion keeps plugins from repositories (`/var/lib/squeezeboxserver/cache/InstalledPlugins/Plugins/AudioCD`) and adds the repository `https://nas963.github.io/lyrion-cd-plugin/repo.xml` to Lyrion. It also adds a udev rule and a service that tell Lyrion when a disc is inserted, and adds the `squeezeboxserver` user to the `cdrom` group. Lyrion is stopped while this runs (playback stops). Afterwards, reload Material in your browser.
+If it reports that `curl` or `python3` is missing: `sudo apt install curl python3`. The command downloads the latest release, verifies it, puts the plugin where Lyrion keeps plugins from repositories (`/var/lib/squeezeboxserver/cache/InstalledPlugins/Plugins/AudioCD`), adds the repository to Lyrion, adds the udev rule, the service and `/run/audiocd`, and adds the `squeezeboxserver` user to the `cdrom` group. Lyrion is stopped while this runs (playback stops). Afterwards, reload Material in your browser.
 
 **Updates:** Lyrion downloads new versions itself, as for any other plugin (Settings → Plugins). With automatic updates turned on there, a new version is installed the next time Lyrion restarts. An old manual install in `/var/lib/squeezeboxserver/Plugins/AudioCD` (up to version 1.6.0) is removed by the installer.
 

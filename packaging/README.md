@@ -12,28 +12,29 @@ Plugin koji pretvara Lyrion server sa CD uređajem u pravi CD plejer i uređaj z
 Jezik ekrana prati jezik Lyriona (srpski ili engleski).
 
 ## Zahtevi
-- Lyrion Music Server 9.x na Debianu ili Ubuntuu, instaliran kao paket (servis `lyrionmusicserver`).
-- Optički čitač koji vidi sistem, obično `/dev/cdrom`.
-- Paketi: `cyanrip`, `cd-paranoia`, `flac`, `libcdio-utils` (daje `cd-info`), `eject`, `curl`.
-
-Instalacija ne dodaje pakete sama. Ako nešto nedostaje, ispiše tačnu naredbu:
-
-```bash
-sudo apt install cyanrip cd-paranoia flac libcdio-utils eject curl
-```
+- Lyrion Music Server na Linuxu (Debian ili Ubuntu; instalacija jednom naredbom traži paket `lyrionmusicserver`).
+- Optički čitač na serveru koji vidi sistem, obično `/dev/cdrom`.
+- Paketi: `cyanrip`, `cd-paranoia`, `flac`, `libcdio-utils` (daje `cd-info`), `eject`.
 
 ## Instalacija i ažuriranje
-Na serveru, preko SSH-a:
+1. U Lyrionu, **Podešavanja → Plugins**: na dnu strane dodajte repozitorijum, uključite **AudioCD** i restartujte Lyrion.
+   ```
+   https://nas963.github.io/lyrion-cd-plugin/repo.xml
+   ```
+2. Jednom, na serveru: alati i dozvola za čitanje drajva.
+   ```bash
+   sudo apt install cyanrip cd-paranoia flac libcdio-utils eject
+   sudo usermod -aG cdrom squeezeboxserver && sudo systemctl restart lyrionmusicserver
+   ```
+   Ako nešto nedostaje, stranica plugina to javi sa naredbom koju treba pokrenuti.
+
+**Sistemski deo (opciono):** udev pravilo i mali servis koji javlja Lyrionu da je disk ubačen ili izvađen, pa se disk prepozna odmah. Bez njih plugin proverava drajv svake 2 sekunde. Instalira se jednom naredbom, koja usput uradi i korak 2 i može sama da instalira plugin (zamenjuje oba koraka):
 
 ```bash
 curl -fsSL https://github.com/nas963/lyrion-cd-plugin/releases/latest/download/get.sh | sudo bash
 ```
 
-Ako javi da nedostaje `curl` ili `python3`: `sudo apt install curl python3`.
-
-Naredba preuzme poslednje izdanje, proveri ga i pokrene instalaciju. Potrebna je samo jednom.
-
-Instalacija stavlja plugin tamo gde Lyrion drži pluginove iz repozitorijuma (`/var/lib/squeezeboxserver/cache/InstalledPlugins/Plugins/AudioCD`) i upisuje u Lyrion repozitorijum `https://nas963.github.io/lyrion-cd-plugin/repo.xml`. Dodaje udev pravilo i servis koji javlja Lyrionu da je disk ubačen, i dodaje korisnika `squeezeboxserver` u grupu `cdrom`. Lyrion se za to vreme zaustavi (reprodukcija se prekida). Posle toga osveži Material u pregledaču.
+Ako javi da nedostaje `curl` ili `python3`: `sudo apt install curl python3`. Naredba preuzme poslednje izdanje, proveri ga, stavi plugin tamo gde Lyrion drži pluginove iz repozitorijuma (`/var/lib/squeezeboxserver/cache/InstalledPlugins/Plugins/AudioCD`), upiše repozitorijum u Lyrion, doda udev pravilo, servis i `/run/audiocd`, i doda korisnika `squeezeboxserver` u grupu `cdrom`. Lyrion se za to vreme zaustavi (reprodukcija se prekida). Posle toga osvežite Material u pregledaču.
 
 **Ažuriranje:** nove verzije Lyrion preuzima sam, kao za bilo koji drugi plugin (Podešavanja → Plugins). Ako je tamo uključeno automatsko ažuriranje, nova verzija se instalira pri sledećem restartu Lyriona. Stara ručna instalacija u `/var/lib/squeezeboxserver/Plugins/AudioCD` (do verzije 1.6.0) se pri instalaciji uklanja.
 
