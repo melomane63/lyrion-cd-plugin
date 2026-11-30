@@ -2,6 +2,8 @@
 
 A plugin that turns a Lyrion Music Server with an optical drive into a proper CD player and album ripper, in the spirit of Daphile: automatic disc lookup (MusicBrainz, GnuDB, CD-Text), bit-perfect gapless playback from a RAM cache, ripping to FLAC with `cyanrip` and AccurateRip, and Material Skin integration.
 
+**Discussion and support:** [Lyrion forum thread](https://forums.lyrion.org/forum/user-forums/3rd-party-software/1844534-announce-audiocd-cd-player-and-ripper-for-lms-gapless-cache-accuraterip) · Bug reports: [GitHub issues](https://github.com/nas963/lyrion-cd-plugin/issues)
+
 <img src="docs/audiocd-page.jpg" alt="AudioCD page: CD-player display, track waveform, controls and track list" width="600">
 
 *The plugin page while a CD plays: CD-player display, the track's waveform (click to seek) and the track list. Normally the album cover is shown here (from the Cover Art Archive); for this screenshot it was replaced by the plugin's generic disc image, for copyright reasons.*
