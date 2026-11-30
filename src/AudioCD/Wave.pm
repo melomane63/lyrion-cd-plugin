@@ -97,9 +97,9 @@ sub read_file {
 # Pomocni proces: argumenti <NN.flac> <izlaz.json>, PCM na stdin-u.
 sub main {
 	my ($in, $out) = @ARGV;
-	die "upotreba: Wave::main -- <in.flac> <out.json>\n" unless defined $in && defined $out;
-	my $info = flac_info($in) or die "$in: nije FLAC\n";
-	die "$in: ocekivan 16-bitni PCM\n" unless $info->{bits} == 16 && $info->{samples};
+	die "usage: Wave::main -- <in.flac> <out.json>\n" unless defined $in && defined $out;
+	my $info = flac_info($in) or die "$in: not FLAC\n";
+	die "$in: expected 16-bit PCM\n" unless $info->{bits} == 16 && $info->{samples};
 	my $w = compute(\*STDIN, $info->{samples}, channels => $info->{channels});
 	write_file($out, $w);
 	exit 0;

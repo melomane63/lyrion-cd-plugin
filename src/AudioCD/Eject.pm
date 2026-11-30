@@ -20,19 +20,19 @@ sub eject_async {
 	my $tool = exists $o{tool} ? $o{tool} : do { require Plugins::AudioCD::Tools; Plugins::AudioCD::Tools::find('eject') };
 	unless ($tool) {
 		unless ($o{fallback}) {
-			$warn->('izbacivanje nije uspelo: alat eject ne postoji');
+			$warn->('eject failed: the eject tool is not installed');
 			return $finish->();
 		}
 		my $ok = eval {
 			$o{fallback}->($dev, sub {
 				my ($r, $err) = @_;
-				$warn->('izbacivanje nije uspelo (' . ($err // 'ioctl') . '), alat eject ne postoji') unless $r;
+				$warn->('eject failed (' . ($err // 'ioctl') . '), the eject tool is not installed') unless $r;
 				$finish->();
 			});
 			1;
 		};
 		unless ($ok) {
-			$warn->("izbacivanje nije uspelo: $@");
+			$warn->("eject failed: $@");
 			$finish->();
 		}
 		return;
@@ -52,7 +52,7 @@ sub eject_async {
 		);
 	};
 	unless ($job) {
-		$warn->("eject $dev: pokretanje alata nije uspelo" . ($@ ? ": $@" : ''));
+		$warn->("eject $dev: starting the eject tool failed" . ($@ ? ": $@" : ''));
 		$finish->();
 	}
 	return;

@@ -329,9 +329,9 @@ sub rescan_when_idle {
 		}
 		if ($waited >= RESCAN_MAX) {
 			undef $try;
-			return $log->("skeniranje $dest nije pokrenuto: LMS skenira duze od " . RESCAN_MAX . " s, odustajem");
+			return $log->("scan of $dest not started: LMS has been scanning for more than " . RESCAN_MAX . " s, giving up");
 		}
-		$log->("skeniranje $dest ceka da LMS zavrsi tekuce skeniranje") unless $waited;
+		$log->("scan of $dest waits for the current LMS scan to finish") unless $waited;
 		$waited += RESCAN_STEP;
 		$o{timer}->(RESCAN_STEP, $try);
 	};

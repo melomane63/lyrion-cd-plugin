@@ -117,7 +117,7 @@ sub new {
 	if (defined $n && $CACHE) {
 		if (defined(my $p = $CACHE->path($discid, $n))) {
 			unless ($track->audio_size) {
-				eval { $class->_fill_track($track, $p, $discid, $n); 1 } or $log->warn($track->url . ": citanje tagova: $@");
+				eval { $class->_fill_track($track, $p, $discid, $n); 1 } or $log->warn($track->url . ": reading tags: $@");
 			}
 		}
 		elsif (my $rec = $CACHE->growing($discid, $n)) {
@@ -242,8 +242,8 @@ sub getNextTrack {
 		$log->warn("$url: $why");
 		$errorCb->('PLUGIN_AUDIOCD_TRACK_NOT_READY', $url);
 	};
-	return $fail->('neispravan URL') unless defined $n;
-	return $fail->('kes nije podesen') unless $CACHE;
+	return $fail->('invalid URL') unless defined $n;
+	return $fail->('cache not set up') unless $CACHE;
 
 	my $key = eval { $song->master->id } // '';
 	# Pesma dodata mimo audiocd play (lista posle restarta, Add / Play next, ponovo ubacen disk):
@@ -260,17 +260,17 @@ sub getNextTrack {
 		}
 		undef $check;
 		if ($what eq 'early') {
-			eval { $class->_fill_growing($track, $discid, $n); 1 } or return $fail->("rano pustanje: $@");
-			main::INFOLOG && $log->is_info && $log->info("$url: pustanje tokom ucitavanja");
+			eval { $class->_fill_growing($track, $discid, $n); 1 } or return $fail->("early play: $@");
+			main::INFOLOG && $log->is_info && $log->info("$url: playing while extracting");
 			return $successCb->();
 		}
 		if ($what eq 'ready') {
 			eval { $class->_fill_track($track, $arg, $discid, $n); 1 }
-				or $log->warn("$url: citanje tagova: $@");
+				or $log->warn("$url: reading tags: $@");
 			return $successCb->();
 		}
 		return $fail->($arg) if $what eq 'fail';
-		main::INFOLOG && $log->is_info && $log->info("$url: cekanje prekinuto (preskocena pesma)");
+		main::INFOLOG && $log->is_info && $log->info("$url: wait cancelled (track skipped)");
 		return;
 	};
 	$check->();
@@ -317,7 +317,7 @@ sub sysread {
 		return undef;
 	}
 	elsif ($state eq 'gone' && !${*$self}{audiocd_warned}++) {
-		$log->warn(${*$self}{url} . ': izvlacenje prekinuto, pesma se zavrsava ranije');
+		$log->warn(${*$self}{url} . ': extraction interrupted, the track ends early');
 	}
 	# pesma je cela: premotavanje je od sada moguce (Song pamti raniji odgovor)
 	if ($state eq 'done' && !${*$self}{audiocd_seekable}++) {

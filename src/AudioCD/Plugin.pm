@@ -159,7 +159,7 @@ sub _http_get {
 	my ($url, $ok, $err) = @_;
 	Slim::Networking::SimpleAsyncHTTP->new(
 		sub { my ($http) = @_; $ok->($http->content, $http->code) },
-		sub { my ($http, $error) = @_; $err->($error // 'http greska') },
+		sub { my ($http, $error) = @_; $err->($error // 'http error') },
 		{ timeout => HTTP_TIMEOUT },
 	)->get($url, 'User-Agent' => $UA);
 	return;
@@ -219,13 +219,13 @@ sub _fetch_cover {
 			};
 			unless ($ok) {
 				unlink $tmp;
-				$log->warn("omot nije sacuvan: $@");
+				$log->warn("cover not saved: $@");
 				return $next->();
 			}
 			undef $next;
 			$cb->(1);
 		}, sub {
-			main::INFOLOG && $log->is_info && $log->info("omot $url: $_[0]");
+			main::INFOLOG && $log->is_info && $log->info("cover $url: $_[0]");
 			$next->();
 		});
 	};
@@ -236,10 +236,10 @@ sub _fetch_cover {
 # Plejer za automatsko pustanje: povezan i trenutno ne svira.
 sub _auto_player {
 	my $id = $prefs->get('autoPlayPlayer');
-	return (undef, 'plejer nije izabran') unless defined $id && length $id;
+	return (undef, 'no player selected') unless defined $id && length $id;
 	my $client = Slim::Player::Client::getClient($id);
-	return (undef, "plejer $id nije povezan") unless $client && $client->connected;
-	return (undef, 'plejer ' . $client->name . ' vec svira') if $client->isPlaying;
+	return (undef, "player $id is not connected") unless $client && $client->connected;
+	return (undef, 'player ' . $client->name . ' is already playing') if $client->isPlaying;
 	return ($client->id, undef);
 }
 
@@ -314,7 +314,7 @@ sub _sync_drive {
 
 sub _sync_tick {
 	_sync_drive();
-	eval { $STATE->on_jobs_changed if $STATE; 1 } or $log->error("odlozena provera: $@");    # npr. kraj eject alata
+	eval { $STATE->on_jobs_changed if $STATE; 1 } or $log->error("deferred check: $@");    # npr. kraj eject alata
 	$SYNC = _timer(SYNC_INTERVAL, \&_sync_tick);
 	return;
 }
@@ -358,7 +358,7 @@ sub _eject {
 		tries   => EJECT_TRIES,
 		run     => $do,
 		give_up => sub {
-			$log->warn("izbacivanje odustalo: procesi ili zahtev pomocnika i dalje drze drajv");
+			$log->warn("eject given up: processes or a helper request still hold the drive");
 			$finish->();
 		},
 	);
@@ -415,7 +415,7 @@ sub _register_menu {
 # Blok u <prefs>/material-skin/custom.js koji ucitava audiocd-material.js; Unified Music blok se ne dira.
 sub _install_material_bridge {
 	my $dir = catdir(Slim::Utils::Prefs::dir(), 'material-skin');
-	eval { Plugins::AudioCD::MaterialBridge::install($dir); 1 } or $log->error("Material Skin dodatak nije postavljen: $@");
+	eval { Plugins::AudioCD::MaterialBridge::install($dir); 1 } or $log->error("Material Skin block not installed: $@");
 	return;
 }
 
@@ -438,7 +438,7 @@ sub initPlugin {
 	my @cand = ('/run/audiocd', '/dev/shm/audiocd', $play);
 	my $cdir = Plugins::AudioCD::Cache::cache_dir(candidates => \@cand);
 	unless ($cdir) {
-		$log->error("nema upisivog foldera za kes; koristim $play");
+		$log->error("no writable folder for the cache; using $play");
 		$cdir = $play;
 	}
 	-d $_ && _clear_dir($_) for @cand;
@@ -456,7 +456,7 @@ sub initPlugin {
 		on_change    => sub { return unless $STATE; _sync_drive(); $STATE->on_rip_change; $STATE->on_jobs_changed },
 	);
 	my $n = $RIPPER->recover_interrupted(_rips_dir());
-	$log->warn("obrisano $n ostataka prekinutih rip-ova") if $n;
+	$log->warn("removed $n leftovers of interrupted rips") if $n;
 
 	my $lookup = Plugins::AudioCD::Metadata::Lookup->new(
 		http_get => \&_http_get,
@@ -494,7 +494,7 @@ sub initPlugin {
 			my $s = $STATE or return;
 			return if $s->status eq $last_status;
 			$last_status = $s->status;
-			main::INFOLOG && $log->is_info && $log->info("stanje diska: $last_status");
+			main::INFOLOG && $log->is_info && $log->info("disc status: $last_status");
 		},
 	);
 
@@ -536,7 +536,7 @@ sub initPlugin {
 		spawn        => sub { Plugins::AudioCD::Jobs->spawn(@_) },
 		timer        => \&_timer,
 		cancel_timer => \&_cancel_timer,
-		on_status    => sub { eval { $STATE->on_drive_status(@_) if $STATE; 1 } or $log->error("status drajva: $@") },
+		on_status    => sub { eval { $STATE->on_drive_status(@_) if $STATE; 1 } or $log->error("drive status: $@") },
 		log          => sub { my ($lvl, $m) = @_; $lvl eq 'warn' ? $log->warn($m) : $log->info($m) },
 	);
 	$prefs->setChange(sub {
@@ -546,7 +546,7 @@ sub initPlugin {
 	$DRIVE_START = _timer(START_DELAY, sub { $DRIVE->start if $DRIVE });
 	$SYNC = _timer(SYNC_INTERVAL, \&_sync_tick);
 
-	$log->info("AudioCD $VERSION: uredjaj " . _device() . ", kes $cdir, rip-ovi " . _rips_dir());
+	$log->info("AudioCD $VERSION: device " . _device() . ", cache $cdir, rips " . _rips_dir());
 	return;
 }
 
@@ -746,14 +746,14 @@ sub _cli_move {
 			unless ($ok) {
 				$merr = 'timeout' if $timed_out;
 				$MOVE_STATE{$id} = { last_error => $merr || 'move_failed' };
-				$log->error("premestanje u biblioteku: " . ($merr || 'move_failed') . (@cp_out ? ' | ' . join(' | ', @cp_out) : ''));
+				$log->error("move to library: " . ($merr || 'move_failed') . (@cp_out ? ' | ' . join(' | ', @cp_out) : ''));
 				$STATE->on_rip_change if $STATE;
 				return;
 			}
 			# uspeh (i sa upozorenjem): istorija, stanje i skeniranje samo tog foldera
 			$MOVE_STATE{$id} = $warn ? { warning => $warn } : {};
 			delete $MOVE_STATE{$id} unless %{ $MOVE_STATE{$id} };
-			$log->warn("premestanje u biblioteku: $warn") if $warn;
+			$log->warn("move to library: $warn") if $warn;
 			$RIPPER->update_path($id, $dest);
 			$STATE->on_rip_change if $STATE;
 			# LMS preskace rescan dok traje drugo skeniranje: ceka se kraj (najvise 30 min)

@@ -67,7 +67,7 @@ sub cache_dir {
 
 sub new {
 	my ($class, %a) = @_;
-	die "Cache->new: dir mora biti apsolutna putanja\n" unless defined $a{dir} && $a{dir} =~ m{^/.};
+	die "Cache->new: dir must be an absolute path\n" unless defined $a{dir} && $a{dir} =~ m{^/.};
 	return bless {
 		spawn     => $a{spawn} || sub { Plugins::AudioCD::Jobs->spawn(@_) },
 		dir       => $a{dir},
@@ -139,7 +139,7 @@ sub _pick_dir {
 		next unless defined cache_dir(candidates => [$d]);
 		my $free = $self->{df}->($d);
 		unless (defined $free) {
-			warn "Cache: ne mogu da saznam slobodan prostor za $d; provera se preskace\n";
+			warn "Cache: cannot find the free space in $d; skipping the check\n";
 			return $d;
 		}
 		return $d if $free >= $need;
@@ -185,7 +185,7 @@ sub start {
 	my ($self, $disc, $toc, $first, %o) = @_;
 	my $id = ref $disc eq 'HASH' ? $disc->{discid} : undef;
 	unless (valid_discid($id) && ref $toc eq 'HASH') {
-		warn "Cache start: neispravan disk ili TOC\n";
+		warn "Cache start: invalid disc or TOC\n";
 		return 0;
 	}
 
@@ -201,7 +201,7 @@ sub start {
 		my $dir = $self->_pick_dir($need);
 		unless (defined $dir) {
 			$self->{last_error} = { error => 'cache_no_space', needed => $need };
-			warn "Cache: nema mesta za kes diska ($need bajtova) ni u jednom folderu\n";
+			warn "Cache: no folder has room for the disc cache ($need bytes)\n";
 			$self->_notify;
 			return 0;
 		}
@@ -541,7 +541,7 @@ sub _spawn {
 		);
 	};
 	if (!$job && !$rec->{finished}) {
-		warn "Cache: spawn za pesmu $n nije uspeo: " . ($@ || 'nema posla') . "\n";
+		warn "Cache: could not start track $n: " . ($@ || 'no job') . "\n";
 		$self->_on_exit($rec, 255);
 		return;
 	}
@@ -571,7 +571,7 @@ sub _length_ok {
 	my $got  = _flac_secs($rec->{part});
 	return 1 unless defined $want && defined $got;
 	return 1 if abs($got - $want) <= 2;
-	warn sprintf("Cache: pesma %d traje %.1f s umesto %d s; odbacena\n", $rec->{n}, $got, $want);
+	warn sprintf("Cache: track %d is %.1f s long instead of %d s; discarded\n", $rec->{n}, $got, $want);
 	return 0;
 }
 
@@ -605,7 +605,7 @@ sub _on_exit {
 		}
 	}
 	else {
-		warn "Cache: pesma $rec->{n} nije izvucena (status $status): " . join(' | ', @{ $rec->{tail} }) . "\n";
+		warn "Cache: track $rec->{n} was not extracted (status $status): " . join(' | ', @{ $rec->{tail} }) . "\n";
 		unlink $rec->{part};
 		$self->{failed}{ $rec->{n} } = 1;
 	}
@@ -669,7 +669,7 @@ sub _wave_pump {
 			);
 		};
 		if (!$job && !$rec->{finished}) {
-			warn "Cache: talas pesme $n nije pokrenut: " . ($@ || 'nema posla') . "
+			warn "Cache: waveform of track $n not started: " . ($@ || 'no job') . "
 ";
 			$rec->{finished} = 1;
 			$self->{wave_job} = undef;
@@ -688,7 +688,7 @@ sub _wave_exit {
 		$self->{waves}{ $rec->{n} } = 1;
 	}
 	else {
-		warn "Cache: talas pesme $rec->{n} nije izracunat (status $status)
+		warn "Cache: waveform of track $rec->{n} not computed (status $status)
 " if $status;
 		unlink $out, "$out.tmp";
 	}

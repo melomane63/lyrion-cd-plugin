@@ -77,7 +77,7 @@ my %NOOP = (
 
 sub new {
 	my ($class, %d) = @_;
-	for (@REQUIRED) { die "State: $_ je obavezan\n" unless $d{$_} }
+	for (@REQUIRED) { die "State: $_ is required\n" unless $d{$_} }
 	$d{$_} ||= $NOOP{$_} for keys %NOOP;
 	my $self = bless { d => \%d, gen => 0, last_drive => undef, stopped => 0, rip_dirs => {} }, $class;
 	$self->_reset('empty');
@@ -160,7 +160,7 @@ sub _release {
 	my ($self) = @_;
 	my $id = $self->{discid};
 	return unless defined $id;
-	eval { $self->{d}{released}->($id); 1 } or $self->_log(warn => "oslobadjanje plejera: $@");
+	eval { $self->{d}{released}->($id); 1 } or $self->_log(warn => "releasing the player: $@");
 	return;
 }
 
@@ -179,7 +179,7 @@ sub _drop_disc {
 	delete @$self{qw(pending_autorip pending_autoplay)};
 	my $c = $self->{d}{cache};
 	# pesme koje su pukle jer je disk izvadjen nisu "neuspele": nastavak ih izvlaci kad se disk vrati
-	eval { $c->stop; $c->forget_failed if $c->can('forget_failed'); $c->clear if $o{clear_cache}; 1 } or $self->_log(warn => "kes: $@");
+	eval { $c->stop; $c->forget_failed if $c->can('forget_failed'); $c->clear if $o{clear_cache}; 1 } or $self->_log(warn => "cache: $@");
 	my $r = $self->{d}{ripper};
 	if ($r->busy) { eval { $r->abort_all('ejected'); 1 } or $self->_log(warn => "rip: $@") }
 	return;
@@ -218,7 +218,7 @@ sub on_load {
 	};
 	$in_call = 0;
 	unless ($sent) {
-		$self->_log(warn => "TOC zahtev: $@");
+		$self->_log(warn => "TOC request: $@");
 		$sync_err = 'io';
 		$self->_on_toc($req, \%opt, undef, 'io');
 	}
@@ -246,7 +246,7 @@ sub _on_toc {
 			$self->{last_drive} = 0;
 			# ucitan disk ostaje kad obican load (bez force/offline) ne uspe
 			if (!$o{force} && !$o{offline} && $self->_ready) {
-				$self->_log(warn => "TOC nije procitan ($err" . ($no_info ? '' : ", drajv zauzet: $busy") . "); disk ostaje ucitan");
+				$self->_log(warn => "TOC not read ($err" . ($no_info ? '' : ", drive busy: $busy") . "); the disc stays loaded");
 				return;
 			}
 		}
@@ -285,7 +285,7 @@ sub _on_toc {
 	# kes izbacenog diska (State je prazan) se brise tek kad je u drajvu drugi disk
 	my $cid = $self->{d}{cache}->discid;
 	if (defined $cid && $cid ne $id) {
-		eval { $self->{d}{cache}->clear; 1 } or $self->_log(warn => "kes: $@");
+		eval { $self->{d}{cache}->clear; 1 } or $self->_log(warn => "cache: $@");
 	}
 	my $gen = ++$self->{gen};
 	$self->_reset('reading');
@@ -374,7 +374,7 @@ sub _resume_cache {
 	my ($first) = grep { !$c->ready($_) && !$failed{$_} } $self->_audio;
 	return unless defined $first;
 	my ($ok, $err) = $self->_start_cache($first, resume => 1);
-	$self->_log(warn => 'nastavak kesa nije pokrenut: ' . ($err->{error} // '?')) unless $ok;
+	$self->_log(warn => 'cache resume not started: ' . ($err->{error} // '?')) unless $ok;
 	return;
 }
 
@@ -389,7 +389,7 @@ sub _fetch_cover {
 			$self->_changed;
 		});
 		1;
-	} or $self->_log(warn => "omot: $@");
+	} or $self->_log(warn => "cover: $@");
 	return;
 }
 
@@ -407,7 +407,7 @@ sub _auto_rip {
 	}
 	delete $self->{pending_autorip};
 	my ($ok, $err) = $self->request_rip(profile => $self->_pref('autoRipProfile'));
-	$self->_log(warn => "automatski rip nije pokrenut: $err->{error}") unless $ok;
+	$self->_log(warn => "automatic rip not started: $err->{error}") unless $ok;
 	return;
 }
 
@@ -426,12 +426,12 @@ sub _auto_play {
 	delete $self->{pending_autoplay};
 	my ($client, $why) = $self->{d}{auto_player}->();
 	unless (defined $client) {
-		$self->_log(warn => "automatsko pustanje preskoceno: $why");
+		$self->_log(warn => "automatic play skipped: $why");
 		return;
 	}
 	my ($first) = $self->_audio;
 	my ($ok, $err) = $self->request_play($client, $first);
-	$self->_log(warn => "automatsko pustanje nije pokrenuto: $err->{error}") unless $ok;
+	$self->_log(warn => "automatic play not started: $err->{error}") unless $ok;
 	return;
 }
 
@@ -494,7 +494,7 @@ sub _request_status {
 	my ($self, $cb) = @_;
 	my $sent = eval { $self->{d}{request_status}->($self->_device, $cb); 1 };
 	unless ($sent) {
-		$self->_log(warn => "status zahtev: $@");
+		$self->_log(warn => "status request: $@");
 		$cb->(undef, 'helper');
 	}
 	return;
@@ -780,7 +780,7 @@ sub request_rip {
 	$offset = undef unless defined $offset && length $offset;
 
 	if ($caching) {    # stop_cache: tek sada, kad je zahtev inace ispravan
-		eval { $self->{d}{cache}->stop; 1 } or $self->_log(warn => "kes: $@");
+		eval { $self->{d}{cache}->stop; 1 } or $self->_log(warn => "cache: $@");
 		$self->_changed;
 	}
 	return _err('drive_busy', busy => 'process') if $a{stop_cache} && $self->drive_busy eq 'process';
@@ -815,7 +815,7 @@ sub on_rip_change {
 	if (@new && $self->_pref('notify')) {
 		for my $e (reverse @new) {
 			next if ($e->{result} // '') eq 'cancelled';
-			eval { $self->{d}{notify}->($e); 1 } or $self->_log(warn => "obavestenje: $@");
+			eval { $self->{d}{notify}->($e); 1 } or $self->_log(warn => "notification: $@");
 		}
 	}
 	$self->_changed;
@@ -838,7 +838,7 @@ sub shutdown {
 	$self->_kill_lookup;
 	eval { $self->{d}{ripper}->shutdown('shutdown'); 1 } or $self->_log(warn => "rip shutdown: $@");
 	eval { $self->{d}{kill_all}->(); 1 } or $self->_log(warn => "kill_all: $@");
-	eval { $self->{d}{cache}->clear; 1 } or $self->_log(warn => "kes: $@");
+	eval { $self->{d}{cache}->clear; 1 } or $self->_log(warn => "cache: $@");
 	my %dirs = (%{ $self->{rip_dirs} });
 	my $def = eval { $self->{d}{rips_dir}->() };
 	$dirs{$def} = 1 if defined $def && length $def;

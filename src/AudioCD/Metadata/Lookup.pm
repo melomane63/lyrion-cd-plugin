@@ -32,8 +32,8 @@ use constant LOOKUP_TIMEOUT => 60;    # watchdog za ceo lookup
 
 sub new {
 	my ($class, %a) = @_;
-	die "http_get je obavezan\n" unless ref $a{http_get} eq 'CODE';
-	die "timer je obavezan\n"    unless ref $a{timer} eq 'CODE';
+	die "http_get is required\n" unless ref $a{http_get} eq 'CODE';
+	die "timer is required\n"    unless ref $a{timer} eq 'CODE';
 	return bless {
 		http_get => $a{http_get},
 		run_cmd  => $a{run_cmd},

@@ -127,7 +127,7 @@ sub run_loop_for_tests {
 sub spawn {
 	my ($class, %a) = @_;
 	my @argv = @{ $a{argv} || [] };
-	die "Jobs->spawn: argv je prazan\n" unless @argv;
+	die "Jobs->spawn: argv is empty\n" unless @argv;
 	for (@argv) {
 		$_ = '' unless defined $_;
 		utf8::encode($_) if utf8::is_utf8($_);    # exec bi inace spustio znakove < 256 na latin-1

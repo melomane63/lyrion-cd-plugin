@@ -309,7 +309,7 @@ sub mk {
     my $out = $SPAWNS[0]{out};
     my @w;
     { local $SIG{__WARN__} = sub { push @w, @_ }; finish($SPAWNS[0], 1) }
-    like "@w", qr/pesma 1 nije izvucena \(status 1\)/, 'greska se loguje';
+    like "@w", qr/track 1 was not extracted \(status 1\)/, 'greska se loguje';
     ok !-e $out, 'neuspela pesma: .part obrisan';
     is $c->path($DISCID, 1), undef, 'neuspela pesma: nema path';
     is_deeply $c->status->{failed}, [1], 'status failed';
@@ -355,7 +355,7 @@ sub mk {
 # ---- new: dir mora biti apsolutna putanja ----
 for my $bad (undef, '', 'relativ/dir', '/') {
     my $ok = eval { $C->new(spawn => $fake, dir => $bad, device => '/dev/sr0'); 1 };
-    ok !$ok && $@ =~ /apsolutna putanja/, 'new odbija dir ' . (defined $bad ? "'$bad'" : 'undef');
+    ok !$ok && $@ =~ /absolute path/, 'new odbija dir ' . (defined $bad ? "'$bad'" : 'undef');
 }
 
 # ---- start odbija neispravan disc ID ----
@@ -363,7 +363,7 @@ for my $bad (undef, '', 'relativ/dir', '/') {
     my $c = mk();
     my @w;
     { local $SIG{__WARN__} = sub { push @w, @_ }; ok !$c->start(mkdisc(discid => '../x'), $toc, 1), 'start odbija ../x' }
-    like "@w", qr/neispravan disk/, 'upozorenje za neispravan disk';
+    like "@w", qr/invalid disc/, 'upozorenje za neispravan disk';
     is scalar(@SPAWNS), 0, 'nista se ne pokrece';
 }
 
@@ -403,7 +403,7 @@ for my $case ([ 'die', sub { die "boom\n" } ], [ 'undef', sub { return undef } ]
     { local $SIG{__WARN__} = sub { push @w, @_ }; $c->start(mkdisc(), $toc, 1) }
     is_deeply $c->status->{failed}, [ 1 .. 5 ], "spawn $name: sve pesme neuspele";
     ok !$c->busy, "spawn $name: nije busy";
-    like "@w", ($name eq 'die' ? qr/boom/ : qr/nema posla/), "spawn $name: upozorenje";
+    like "@w", ($name eq 'die' ? qr/boom/ : qr/no job/), "spawn $name: upozorenje";
 }
 
 # ---- start istog diska tokom izvlacenja ----
@@ -600,7 +600,7 @@ for my $case ([ 'die', sub { die "boom\n" } ], [ 'undef', sub { return undef } ]
     my @warn;
     local $SIG{__WARN__} = sub { push @warn, $_[0] };
     ok $u->start(mkdisc(), $toc, 1), 'df nepoznat: start radi';
-    ok scalar(grep { /slobodan prostor/ } @warn), 'df nepoznat: upozorenje';
+    ok scalar(grep { /free space/ } @warn), 'df nepoznat: upozorenje';
     $u->stop;
 }
 

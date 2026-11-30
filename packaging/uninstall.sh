@@ -38,7 +38,7 @@ remove_audiocd_block() {
 }
 
 main() {
-    [ "$(id -u)" -eq 0 ] || { echo "Pokreni kao root: sudo bash uninstall.sh"; exit 1; }
+    [ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo bash uninstall.sh"; exit 1; }
 
     # Lyrion stoji dok se menjaju plugin i prefs (pri gasenju upisuje svoje prefs)
     systemctl stop lyrionmusicserver
@@ -59,10 +59,10 @@ main() {
         remove_audiocd_block "$CUSTOM"
     fi
 
-    echo "Snimljeni albumi (CD-Rips) i korisnik u grupi cdrom ostaju netaknuti."
+    echo "Ripped albums (CD-Rips) and the user in the cdrom group are left untouched."
     systemctl start lyrionmusicserver
     systemctl is-active lyrionmusicserver
-    echo "UKLONJENO"
+    echo "REMOVED"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

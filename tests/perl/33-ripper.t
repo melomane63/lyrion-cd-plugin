@@ -365,7 +365,7 @@ sub mk {
         rename => sub { if (++$cnt == 2) { $! = 13; return 0 } CORE::rename($_[0], $_[1]) });
     $r->enqueue(disc => mkdisc(), toc => $toc, rips_dir => $rips);
     is($r->history->[0]{result}, 'error', 'neuspeh premestanja -> error');
-    like($r->history->[0]{message}, qr/premestanje/, 'poruka pominje premestanje');
+    like($r->history->[0]{message}, qr/moving/, 'poruka pominje premestanje');
     ok(!-e "$rips/Izvođač", 'nema albuma ni novog praznog foldera izvodjaca');
     is_deeply([ ls($rips) ], ['.audiocd-tmp'], 'u rips ostaje samo .audiocd-tmp');
     is_deeply([ ls("$rips/.audiocd-tmp") ], [], 'tmp (i stage) obrisan');

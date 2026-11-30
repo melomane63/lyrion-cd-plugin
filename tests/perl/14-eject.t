@@ -40,7 +40,7 @@ BEGIN { use_ok('Plugins::AudioCD::Eject') }
     is($dones, 0, 'rezerva: done tek posle odgovora');
     $fallback[0][1]->(0, 'io');
     is($dones, 1, 'rezerva: done posle odgovora');
-    like($warns[0], qr/izbacivanje nije uspelo \(io\)/, 'rezerva: greska se loguje');
+    like($warns[0], qr/eject failed \(io\)/, 'rezerva: greska se loguje');
     $fallback[0][1]->(1, undef);
     is($dones, 1, 'rezerva: done tacno jednom');
 
@@ -49,11 +49,11 @@ BEGIN { use_ok('Plugins::AudioCD::Eject') }
     $dones = 0;
     Plugins::AudioCD::Eject::eject_async('/dev/sr0', tool => undef, warn => sub { push @warns, @_ }, done => sub { $dones++ });
     is($dones, 1, 'bez alata i rezerve: done');
-    like($warns[0], qr/nije uspelo/, 'bez alata i rezerve: upozorenje');
+    like($warns[0], qr/failed/, 'bez alata i rezerve: upozorenje');
 
     $run->(tool => '/usr/bin/eject', spawn => sub { die "nema\n" });
     is($dones, 1, 'eject_async: spawn greska -> done');
-    like($warns[0], qr/nije uspelo/, 'eject_async: spawn greska se loguje');
+    like($warns[0], qr/failed/, 'eject_async: spawn greska se loguje');
 }
 
 # ---- when_drive_free: odlozeno izbacivanje dok drajv drzi proces ili zahtev pomocnika (TOC) ----

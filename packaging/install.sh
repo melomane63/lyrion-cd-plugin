@@ -20,16 +20,16 @@ NOTIFY_DIR=/usr/local/lib/audioos
 # alat -> Debian paket
 TOOLS="cyanrip:cyanrip cd-paranoia:cd-paranoia flac:flac cd-info:libcdio-utils eject:eject curl:curl"
 
-[ "$(id -u)" -eq 0 ] || { echo "Pokreni kao root: sudo bash install.sh"; exit 1; }
-command -v systemctl >/dev/null || { echo "Paket je za Debian/Ubuntu sa systemd-om."; exit 1; }
-systemctl cat lyrionmusicserver >/dev/null 2>&1 || { echo "Nije nadjen servis lyrionmusicserver."; exit 1; }
-[ -f "$STAGE/AudioCD/install.xml" ] || { echo "Nema plugina u $STAGE"; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo bash install.sh"; exit 1; }
+command -v systemctl >/dev/null || { echo "The package is for Debian/Ubuntu with systemd."; exit 1; }
+systemctl cat lyrionmusicserver >/dev/null 2>&1 || { echo "The lyrionmusicserver service was not found."; exit 1; }
+[ -f "$STAGE/AudioCD/install.xml" ] || { echo "No plugin in $STAGE"; exit 1; }
 
-command -v python3 >/dev/null || { echo "Potreban je python3."; exit 1; }
-echo "Lyrion se zaustavlja dok traje instalacija (reprodukcija se prekida)."
+command -v python3 >/dev/null || { echo "python3 is required."; exit 1; }
+echo "Lyrion is stopped during the installation (playback stops)."
 
 # Paket je u privremenom folderu koji get.sh brise na izlazu: vracanje ide preko get.sh.
-trap 'echo "GREŠKA: instalacija nije završena. Vraćanje: curl -fsSL https://github.com/nas963/lyrion-cd-plugin/releases/latest/download/get.sh | sudo bash -s uninstall"; systemctl start lyrionmusicserver || true' ERR
+trap 'echo "ERROR: the installation did not finish. To undo: curl -fsSL https://github.com/nas963/lyrion-cd-plugin/releases/latest/download/get.sh | sudo bash -s uninstall"; systemctl start lyrionmusicserver || true' ERR
 
 # Plugin: kao da ga je instalirao Lyrion (vlasnik squeezeboxserver, folderi 755, fajlovi 644), i upis
 # u extensions.prefs (plugin + repozitorijum). Lyrion mora da stoji: pri gasenju upisuje svoje prefs.
@@ -45,7 +45,7 @@ find "$PLUGIN" -type f -exec chmod 644 {} +
 install -d -o squeezeboxserver -g nogroup -m 755 "$(dirname "$EXT_PREFS")"
 python3 "$STAGE/lms-repo.py" add "$EXT_PREFS" AudioCD "$REPO_URL"
 chown squeezeboxserver:nogroup "$EXT_PREFS"
-echo "Plugin je u $PLUGIN; azurira ga Lyrion (repozitorijum $REPO_URL)."
+echo "The plugin is in $PLUGIN; Lyrion updates it (repository $REPO_URL)."
 
 # Sistemski fajlovi: otkrivanje diska preko udev-a.
 if command -v udevadm >/dev/null && [ -d "$STAGE/system" ]; then
@@ -57,15 +57,15 @@ if command -v udevadm >/dev/null && [ -d "$STAGE/system" ]; then
     systemd-tmpfiles --create /etc/tmpfiles.d/audiocd.conf
     systemctl daemon-reload
     udevadm control --reload
-    echo "Sistemski fajlovi su instalirani (udev pravilo, servis, audiocd-notify, tmpfiles)."
+    echo "System files installed (udev rule, service, audiocd-notify, tmpfiles)."
 else
-    echo "Nema udevadm-a: preskacem udev pravilo (disk se tada otkriva samo preko provere u pozadini)."
+    echo "No udevadm: skipping the udev rule (the disc is then found only by the background check)."
 fi
 
 # Pristup CD uredjaju.
 if getent group cdrom >/dev/null && id squeezeboxserver >/dev/null 2>&1; then
     usermod -aG cdrom squeezeboxserver
-    echo "Korisnik squeezeboxserver je u grupi cdrom."
+    echo "The squeezeboxserver user is in the cdrom group."
 fi
 
 # Alati: samo provera.
@@ -79,11 +79,11 @@ for pair in $TOOLS; do
 done
 if [ -n "$missing" ]; then
     echo
-    echo "Nedostaju alati. Instaliraj ih ovako, pa ponovo pokreni Lyrion:"
+    echo "Some tools are missing. Install them like this, then restart Lyrion:"
     echo "  sudo apt install$missing"
     echo
 fi
 
 systemctl start lyrionmusicserver
 systemctl is-active lyrionmusicserver
-echo "INSTALIRANO"
+echo "INSTALLED"

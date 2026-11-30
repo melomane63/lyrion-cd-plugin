@@ -4,7 +4,7 @@
     <title lang="EN">Audio CD</title>
   </details>
   <plugins>
-    <plugin name="AudioCD" version="1.6.2" minTarget="8.0" maxTarget="*">
+    <plugin name="AudioCD" version="1.6.3" minTarget="8.0" maxTarget="*">
       <title lang="EN">Audio CD</title>
       <title lang="SR">Audio CD</title>
       <desc lang="EN">Play and rip audio CDs from the server's optical drive.</desc>
@@ -12,8 +12,8 @@
       <creator>nas963</creator>
       <category>tools</category>
       <link>https://github.com/nas963/lyrion-cd-plugin</link>
-      <url>https://github.com/nas963/lyrion-cd-plugin/releases/download/v1.6.2/AudioCD-1.6.2.zip</url>
-      <sha>06c9590188e6a86af5647479f6acc1dca15ba617</sha>
+      <url>https://github.com/nas963/lyrion-cd-plugin/releases/download/v1.6.3/AudioCD-1.6.3.zip</url>
+      <sha>ce66ece0dbae847dfdbe9066c8d8e720faeaab02</sha>
     </plugin>
   </plugins>
 </extensions>

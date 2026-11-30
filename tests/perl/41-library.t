@@ -263,7 +263,7 @@ is_deeply $L->can('rescan_cmd')->('/mnt/m/CD/Đ B/Album #1'),
 	is scalar(@ran), 0, 'skeniranje u toku: ne pokrece se';
 	is scalar(@timers), 1, 'ceka (tajmer)';
 	is $timers[0][0], 30, 'provera na 30 s';
-	ok scalar(grep { /ceka/ } @logs), 'zabelezeno u logu';
+	ok scalar(grep { /waits/ } @logs), 'zabelezeno u logu';
 	$timers[0][1]->();
 	is scalar(@ran), 0, 'i dalje skenira: ne pokrece se';
 	$scanning = 0;
@@ -277,7 +277,7 @@ is_deeply $L->can('rescan_cmd')->('/mnt/m/CD/Đ B/Album #1'),
 	$timers[-1][1]->() for 1 .. 60;
 	is scalar(@ran), 0, 'posle 30 min: ne pokrece se';
 	is scalar(@timers), 60, '60 provera po 30 s';
-	ok scalar(grep { /odustajem|nije pokrenut/ } @logs), 'odustajanje zabelezeno';
+	ok scalar(grep { /giving up|not started/ } @logs), 'odustajanje zabelezeno';
 }
 
 done_testing;

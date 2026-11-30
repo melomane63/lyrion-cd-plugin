@@ -16,7 +16,7 @@ for my $f (qw(get.sh install.sh uninstall.sh)) {
 {
 	my $out = `bash $pk/get.sh nesto 2>&1`;
 	isnt $? >> 8, 0, 'get.sh odbija nepoznatu akciju';
-	like $out, qr/Upotreba/, 'get.sh: uputstvo';
+	like $out, qr/Usage/, 'get.sh: uputstvo';
 }
 
 # get.sh: nedostupan paket prekida rad i nista ne pokrece
@@ -24,7 +24,7 @@ for my $f (qw(get.sh install.sh uninstall.sh)) {
 	my $dir = tempdir(CLEANUP => 1);
 	my $out = `AUDIOCD_BASE_URL=file://$dir bash $pk/get.sh 2>&1`;
 	isnt $? >> 8, 0, 'get.sh: nedostupan paket prekida rad';
-	like $out, qr/preuzeti/i, 'get.sh: poruka o preuzimanju';
+	like $out, qr/download/i, 'get.sh: poruka o preuzimanju';
 }
 
 # get.sh: pogresan otisak

@@ -11,7 +11,7 @@ PREFS="${AUDIOCD_PREFS:-/var/lib/squeezeboxserver/prefs/server.prefs}"
 dev="${1:-}"
 case "$dev" in
 	''|*[!A-Za-z0-9_-]*)
-		echo "audiocd-notify: neispravno ime uredjaja '$dev'" >&2
+		echo "audiocd-notify: invalid device name '$dev'" >&2
 		exit 0
 		;;
 esac
@@ -40,6 +40,6 @@ if "$CURL" -fsS -m 5 -o /dev/null \
 	"http://127.0.0.1:$port/jsonrpc.js"; then
 	echo "audiocd-notify: $dev -> $cmd (port $port)" >&2
 else
-	echo "audiocd-notify: Lyrion nije dostupan na portu $port ($dev -> $cmd)" >&2
+	echo "audiocd-notify: Lyrion is not reachable on port $port ($dev -> $cmd)" >&2
 fi
 exit 0

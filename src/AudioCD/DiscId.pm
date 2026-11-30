@@ -35,7 +35,7 @@ sub _audio_leadout {
 sub _mb_values {
 	my ($toc) = @_;
 	my @audio = audio_tracks($toc);
-	die "TOC nema audio pesama\n" unless @audio;
+	die "TOC has no audio tracks\n" unless @audio;
 	return ($audio[0]{n}, $audio[-1]{n}, _audio_leadout($toc), @audio);
 }
 
@@ -67,7 +67,7 @@ sub _digit_sum {
 sub cddb_id {
 	my ($toc) = @_;
 	my @tracks = sort { $a->{n} <=> $b->{n} } @{ $toc->{tracks} || [] };
-	die "TOC nema pesama\n" unless @tracks;
+	die "TOC has no tracks\n" unless @tracks;
 	my $n = 0;
 	$n += _digit_sum(int(($_->{lba} + PREGAP) / FRAMES_PER_SEC)) for @tracks;
 	my $t = int(($toc->{leadout} + PREGAP) / FRAMES_PER_SEC) - int(($tracks[0]{lba} + PREGAP) / FRAMES_PER_SEC);

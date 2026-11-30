@@ -113,7 +113,7 @@ sub _save_history {
         1;
     } or do {
         unlink $tmp;
-        warn "Ripper: istorija nije sacuvana: $@";
+        warn "Ripper: history not saved: $@";
     };
     return;
 }
@@ -154,7 +154,7 @@ sub _add_history {
 sub _free {
     my ($self, $dir) = @_;
     my $free = $self->{df}->($dir);
-    warn "Ripper: ne mogu da saznam slobodan prostor za $dir; provera se preskace
+    warn "Ripper: cannot find the free space in $dir; skipping the check
 " unless defined $free;
     return $free;
 }
@@ -222,19 +222,19 @@ sub status {
 sub enqueue {
     my ($self, %a) = @_;
     my $disc = $a{disc};
-    return (undef, { error => 'bad_args', message => 'disc (sa pesmama), toc i rips_dir su obavezni' })
+    return (undef, { error => 'bad_args', message => 'disc (with tracks), toc and rips_dir are required' })
         unless ref $disc eq 'HASH' && ref $disc->{tracks} eq 'ARRAY' && @{ $disc->{tracks} }
         && ref $a{toc} eq 'HASH' && defined $a{rips_dir} && length $a{rips_dir};
 
     for my $r ($self->{current} ? $self->{current} : (), @{ $self->{queue} }) {
-        return (undef, { error => 'busy_disc', message => 'ovaj disk je vec u redu' })
+        return (undef, { error => 'busy_disc', message => 'this disc is already queued' })
             if defined $r->{disc}{discid} && defined $disc->{discid} && $r->{disc}{discid} eq $disc->{discid};
     }
 
     my $rips = $a{rips_dir};
     unless (-d _fs($rips)) {
         eval { File::Path::make_path(_fs($rips), { mode => 0755 }); 1 } or do {
-            return (undef, { error => 'rips_dir', message => "ne mogu da napravim $rips" });
+            return (undef, { error => 'rips_dir', message => "cannot create $rips" });
         };
     }
     my $needed = needed_bytes($a{toc});
@@ -327,7 +327,7 @@ sub _write_marker {
         }) or die "write: $!\n";
         close $fh or die "close: $!\n";
         1;
-    } or warn "Ripper: marker nije upisan: $@";
+    } or warn "Ripper: marker not written: $@";
     return;
 }
 
@@ -388,7 +388,7 @@ sub _start {
     my $tmp = _fs($rec->{tmp});
     my $argv = eval {
         File::Path::make_path($tmp, { mode => 0755 });
-        die "tmp folder nije napravljen\n" unless -d $tmp;
+        die "tmp folder not created\n" unless -d $tmp;
         my $cover;
         if (defined $rec->{cover_src} && -f _fs($rec->{cover_src})) {
             File::Copy::copy(_fs($rec->{cover_src}), "$tmp/cover.jpg") and $cover = "$rec->{tmp}/cover.jpg";
@@ -411,7 +411,7 @@ sub _start {
         [@c];
     };
     unless ($argv) {
-        $self->_add_history($rec, 'error', message => "priprema: " . ($@ || 'nepoznata greska'));
+        $self->_add_history($rec, 'error', message => "preparing: " . ($@ || 'unknown error'));
         $self->_remove_tmp($rec);
         $self->_notify;
         return;
@@ -496,7 +496,7 @@ sub _on_exit {
         if ($@) {
             my $e = $@;
             chomp $e;
-            $self->_finish($rec, 'error', message => "premestanje: $e");
+            $self->_finish($rec, 'error', message => "moving: $e");
         }
         else {
             $self->_finish($rec, delete $res{result}, %res);
@@ -550,7 +550,7 @@ sub _glob_files {
 
 sub _slurp {
     my ($path) = @_;
-    open my $fh, '<:raw', $path or die "ne mogu da citam $path: $!\n";
+    open my $fh, '<:raw', $path or die "cannot read $path: $!\n";
     local $/;
     my $t = <$fh>;
     close $fh;
@@ -560,7 +560,7 @@ sub _slurp {
 # Premestanje unutar istog fajl sistema (tmp je pod rips folderom); hook $self->{rename} za testove.
 sub _move {
     my ($self, $from, $to) = @_;
-    $self->{rename}->($from, $to) or die "ne mogu da premestim $from: $!\n";
+    $self->{rename}->($from, $to) or die "cannot move $from: $!\n";
     return 1;
 }
 
@@ -575,11 +575,11 @@ sub _collect {
 
     my %src;
     for my $t (@tracks) {
-        $src{ $t->{n} } = _track_src($tmp, $t->{n}) // die "nedostaje $t->{n}.flac\n";
+        $src{ $t->{n} } = _track_src($tmp, $t->{n}) // die "missing $t->{n}.flac\n";
     }
 
     my $stage = "$tmp/stage";
-    mkdir $stage, 0755 or die "ne mogu da napravim stage: $!\n";
+    mkdir $stage, 0755 or die "cannot create the stage folder: $!\n";
 
     my (%newname, $log_text);
     $log_text = '';
@@ -605,9 +605,9 @@ sub _collect {
             defined $newname{ $n + 0 } ? $pre . _fs($newname{ $n + 0 }) . '"' : "$pre$n$post"
         }ge;
         my $out = "$stage/" . _fs("$album.cue");
-        open my $fh, '>:raw', $out or die "ne mogu da pisem $out: $!\n";
+        open my $fh, '>:raw', $out or die "cannot write $out: $!\n";
         print {$fh} $text;
-        close $fh or die "ne mogu da zatvorim $out: $!\n";
+        close $fh or die "cannot close $out: $!\n";
     }
 
     # cyanrip pravi 0700/0664; Samba i ostali citaoci traze 0755/0644
@@ -625,8 +625,8 @@ sub _collect {
     my $ok = eval {
         @created = File::Path::make_path($parent, { mode => 0755 });
         chmod 0755, @created;
-        die "folder $dest se u medjuvremenu pojavio\n" if -e $dest_b || -l $dest_b;
-        rename $stage, $dest_b or die "ne mogu da postavim $dest: $!\n";
+        die "folder $dest appeared in the meantime\n" if -e $dest_b || -l $dest_b;
+        rename $stage, $dest_b or die "cannot put $dest in place: $!\n";
         1;
     };
     unless ($ok) {

@@ -24,7 +24,7 @@ my $JSON = JSON::PP->new->ascii->canonical;
 
 sub new {
 	my ($class, %o) = @_;
-	for (qw(argv spawn timer)) { die "DriveClient: $_ je obavezan\n" unless $o{$_} }
+	for (qw(argv spawn timer)) { die "DriveClient: $_ is required\n" unless $o{$_} }
 	return bless {
 		%o,
 		timeout  => $o{timeout} // TIMEOUT,
@@ -72,7 +72,7 @@ sub start {
 		);
 	};
 	unless ($job) {
-		$self->_log(warn => 'audiocd-drive nije pokrenut: ' . ($@ || 'nema posla'));
+		$self->_log(warn => 'audiocd-drive not started: ' . ($@ || 'no job'));
 		$self->_schedule_restart;
 		return;
 	}
@@ -139,7 +139,7 @@ sub _request {
 	$p->{timer} = $self->{timer}->($self->{timeout}, sub {
 		my $q = delete $self->{pending}{$id} or return;
 		delete $q->{timer};
-		$self->_log(warn => "audiocd-drive: $cmd bez odgovora $self->{timeout} s; pomocnik se restartuje");
+		$self->_log(warn => "audiocd-drive: no answer to $cmd in $self->{timeout} s; restarting the helper");
 		$self->_call($q->{cb}, $q->{fail}, 'drive_timeout');
 		$self->{job}->kill if $self->{job};
 	});
@@ -198,7 +198,7 @@ sub _exited {
 	$self->{job} = undef;
 	$self->_fail_all('helper');
 	return if $self->{stopped};
-	$self->_log(warn => "audiocd-drive je izasao (status " . ($status // '?') . ')');
+	$self->_log(warn => "audiocd-drive exited (status " . ($status // '?') . ')');
 	$self->{fails} = 0 if defined $self->{started} && $self->{now}->() - $self->{started} >= $self->{stable};
 	$self->_schedule_restart;
 	return;

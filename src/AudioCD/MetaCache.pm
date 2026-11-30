@@ -14,7 +14,7 @@ use JSON::PP ();
 
 sub new {
 	my ($class, %a) = @_;
-	die "dir je obavezan\n" unless defined $a{dir} && length $a{dir};
+	die "dir is required\n" unless defined $a{dir} && length $a{dir};
 	return bless { dir => $a{dir} }, $class;
 }
 
@@ -23,7 +23,7 @@ sub valid_id {
 	return (defined $id && !ref $id && $id =~ /^[A-Za-z0-9._-]{28}\z/) ? 1 : 0;
 }
 
-sub _check { my ($id) = @_; die "neispravan disc ID\n" unless valid_id($id); return $id }
+sub _check { my ($id) = @_; die "invalid disc ID\n" unless valid_id($id); return $id }
 
 sub _read {
 	my ($path) = @_;
@@ -41,9 +41,9 @@ sub _write {
 	File::Path::make_path($self->{dir}, { mode => 0755 }) unless -d $self->{dir};
 	my $tmp = "$path.tmp$$";
 	my $ok = eval {
-		open my $fh, '>:raw', $tmp or die "ne mogu da pisem $tmp: $!\n";
-		print {$fh} JSON::PP->new->utf8->canonical->encode($data) or die "ne mogu da upisem $tmp: $!\n";
-		close $fh or die "ne mogu da zatvorim $tmp: $!\n";
+		open my $fh, '>:raw', $tmp or die "cannot write $tmp: $!\n";
+		print {$fh} JSON::PP->new->utf8->canonical->encode($data) or die "cannot write to $tmp: $!\n";
+		close $fh or die "cannot close $tmp: $!\n";
 		chmod 0644, $tmp;
 		rename $tmp, $path or die "rename: $!\n";
 		1;
@@ -79,7 +79,7 @@ sub delete_manual {
 	_check($id);
 	my $p = "$self->{dir}/$id.manual.json";
 	return 0 unless -e $p;
-	unlink $p or die "ne mogu da obrisem $p: $!\n";
+	unlink $p or die "cannot delete $p: $!\n";
 	return 1;
 }
 
