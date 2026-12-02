@@ -13,11 +13,11 @@ my $tpl  = "$dir/HTML/EN/plugins/AudioCD/settings/basic.html";
 sub slurp { my ($f) = @_; open my $fh, '<:encoding(UTF-8)', $f or die "$f: $!"; local $/; return <$fh> }
 
 my $html = slurp($tpl);
-unlike($html, qr/\|\s*string\b/, 'sablon ne koristi spojeni "| string" obrazac');
-unlike($html, qr/PLUGIN_AUDIOCD_UI_PROFILE_'/, 'sablon ne spaja naziv tokena profila');
-like($html, qr/p\.label \| html/, 'sablon prikazuje p.label');
+unlike($html, qr/\|\s*string\b/, 'the template does not use the joined "| string" pattern');
+unlike($html, qr/PLUGIN_AUDIOCD_UI_PROFILE_'/, 'the template does not join the profile token name');
+like($html, qr/p\.label \| html/, 'the template shows p.label');
 
-# handler daje neprazne nazive za sve profile (string() se podmece: vraca token => dokaz koji se trazi)
+# the handler gives non-empty labels for all profiles (string() is faked: returns token => proof of what is asked)
 my $code = q{
 	require JSON::PP; require Plugins::AudioCD::Settings;
 	no warnings 'redefine';
@@ -29,18 +29,18 @@ my $code = q{
 };
 my $out = LMSBoot::run($code);
 my $r = eval { JSON::PP->new->decode($out) };
-ok($r, 'profile_options se izvrsava') or diag $out;
+ok($r, 'profile_options runs') or diag $out;
 $r ||= { names => [], srv => [], cli => [] };
-is(scalar @{ $r->{srv} }, scalar @{ $r->{names} }, 'po jedna opcija za svaki profil');
-ok(scalar @{ $r->{names} } >= 3, 'profila ima');
+is(scalar @{ $r->{srv} }, scalar @{ $r->{names} }, 'one option for each profile');
+ok(scalar @{ $r->{names} } >= 3, 'there are profiles');
 
 my $strings = slurp("$dir/strings.txt");
 for my $i (0 .. $#{ $r->{srv} }) {
 	my $o = $r->{srv}[$i];
-	is($o->{value}, $r->{names}[$i], "vrednost: $o->{value}");
-	like($o->{label}, qr/^L:PLUGIN_AUDIOCD_UI_PROFILE_[A-Z]+$/, "naziv trazi token ($o->{value})");
+	is($o->{value}, $r->{names}[$i], "value: $o->{value}");
+	like($o->{label}, qr/^L:PLUGIN_AUDIOCD_UI_PROFILE_[A-Z]+$/, "the label asks for a token ($o->{value})");
 	(my $tok = $o->{label}) =~ s/^L://;
-	like($strings, qr/^\Q$tok\E\n\tEN\t\S/m, "token $tok ima EN tekst u strings.txt");
-	is($r->{cli}[$i]{label}, "C:$tok", "jezik klijenta se koristi kad klijent postoji");
+	like($strings, qr/^\Q$tok\E\n\tEN\t\S/m, "token $tok has EN text in strings.txt");
+	is($r->{cli}[$i]{label}, "C:$tok", "the client language is used when there is a client");
 }
 done_testing;

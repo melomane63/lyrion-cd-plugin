@@ -1,11 +1,11 @@
-/* Izbor foldera biblioteke za "Premesti u biblioteku" (isti fajl u AudioCD i AudioIn pluginu).
- * Dijalog se pravi ovde (bez HTML-a u sablonu): glavni folderi -> izvodjaci -> izabrani folder, filter po
- * imenu (unapred popunjen imenom izvodjaca), nov folder, ime foldera albuma i prikaz odredista.
+/* Choosing a library folder for "Move to library" (the same file in the AudioCD and AudioIn plugins).
+ * The dialog is built here (no HTML in the template): main folders -> artists -> chosen folder, filter by
+ * name (prefilled with the artist name), new folder, album folder name and a view of the destination.
  * Server: [<prefix>, 'browse', 'path:..'] i [<prefix>, 'mkdir', 'path:..', 'name:..'].
  *
- * FolderPicker.open({ prefix, rpc: fn(args) -> Promise(result), t: fn(key) -> tekst, artist, name,
+ * FolderPicker.open({ prefix, rpc: fn(args) -> Promise(result), t: fn(key) -> text, artist, name,
  *                     onPick: fn(dir, name) })
- * Pamti se glavni folder poslednjeg izbora (localStorage <prefix>.pick.base), pa sledeci put pocinje tu. */
+ * The main folder of the last choice is remembered (localStorage <prefix>.pick.base), so next time it starts there. */
 (function () {
   'use strict';
 
@@ -20,13 +20,13 @@
     try {
       if (value === undefined) return window.localStorage.getItem(key);
       window.localStorage.setItem(key, value);
-    } catch (e) { /* privatni mod */ }
+    } catch (e) { /* private mode */ }
     return null;
   }
 
   function norm(s) {
     s = String(s || '').toLowerCase();
-    try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* stari pregledac */ }
+    try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* old browser */ }
     return s.replace(/đ/g, 'dj').replace(/[^a-z0-9]+/g, ' ').trim();
   }
 
@@ -92,9 +92,9 @@
       while (list.firstChild) list.removeChild(list.firstChild);
       where.textContent = st.path || t('UI_PICK_ROOTS');
       up.disabled = !st.parent && !st.path;
-      var q = st.path ? norm(filter.value) : '';    // na nivou muzickih foldera filter ne vazi
+      var q = st.path ? norm(filter.value) : '';    // at the music folder level the filter does not apply
       var items = st.dirs.filter(function (d) { return !q || norm(d.name).indexOf(q) >= 0; });
-      // tacno poklapanje prvo (folder izvodjaca)
+      // exact match first (artist folder)
       items.sort(function (a, b) { return (norm(b.name) === q) - (norm(a.name) === q); });
       items.forEach(function (d) {
         var li = el('li', norm(d.name) === q && q ? 'fp-hit' : null);
@@ -111,7 +111,7 @@
     function browse(path, clearFilter) {
       return o.rpc([o.prefix, 'browse', 'path:' + (path || '')]).then(function (r) {
         if (r.error) {
-          if (path) return browse('', clearFilter);    // nestao/nedozvoljen folder: na korene
+          if (path) return browse('', clearFilter);    // folder gone/not allowed: back to the roots
           info.textContent = r.error;
           return;
         }
@@ -119,7 +119,7 @@
         st.parent = r.parent || null;
         st.truncated = r.truncated;
         st.dirs = r.dirs || [];
-        // glavni folder (CD, SACD...): filter = ime izvodjaca; dublje: prazan
+        // main folder (CD, SACD...): filter = artist name; deeper: empty
         if (clearFilter) filter.value = r.path && !r.parent ? (o.artist || '') : '';
         filter.hidden = !st.path;
         render();
@@ -150,7 +150,7 @@
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
       if (!st.path || !name.value.trim()) return;
-      // pamti se glavni folder (roditelj izabranog, npr. .../CD kad je izabran .../CD/Izvodjac)
+      // the main folder is remembered (parent of the chosen one, for example .../CD when .../CD/Artist is chosen)
       store(o.prefix + '.pick.base', st.parent || st.path);
       dlg.close();
       o.onPick(st.path, name.value.trim());

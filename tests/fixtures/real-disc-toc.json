@@ -1,5 +1,5 @@
 {
-  "comment": "TOC pravog diska iz drajva (cd-paranoia -Q); lba bez +150 ofseta. ID-jevi izracunati nezavisnom Python implementacijom; disc ID nije (tacno) u MusicBrainz bazi, pa nema online potvrde.",
+  "comment": "TOC of a real disc from the drive (cd-paranoia -Q); lba without the +150 offset. IDs computed by an independent Python implementation; the disc ID is not (exactly) in the MusicBrainz database, so there is no online confirmation.",
   "toc": {
     "first": 1, "last": 9, "leadout": 194376,
     "tracks": [

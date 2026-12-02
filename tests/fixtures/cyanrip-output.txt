@@ -157,7 +157,7 @@ Summary:
     Accurip 450: 6B879E77 (not found)
 
   Metadata:
-    title:                         Moon: Ćao=x
+    title:                         Moon: Ça va=x
     track:                         1
     disc_mcn:                      0000000000000
     media_type:                    CD

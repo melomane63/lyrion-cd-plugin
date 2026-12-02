@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Restartuje Lyrion preko JSON-RPC-a i ceka da ponovo odgovori (najvise 120 s).
+# Restarts Lyrion over JSON-RPC and waits until it answers again (at most 120 s).
 set -euo pipefail
 
 rpc() {
@@ -10,10 +10,10 @@ rpc '["restartserver"]' || true
 sleep 5
 for i in $(seq 1 115); do
     if rpc '["serverstatus",0,1]' 2>/dev/null | grep -q '"version"'; then
-        echo "Lyrion radi (posle ~$((i + 5)) s)"
+        echo "Lyrion is up (after ~$((i + 5)) s)"
         exit 0
     fi
     sleep 1
 done
-echo "Lyrion nije odgovorio u 120 s" >&2
+echo "Lyrion did not answer within 120 s" >&2
 exit 1

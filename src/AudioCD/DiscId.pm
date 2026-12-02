@@ -1,9 +1,9 @@
 package Plugins::AudioCD::DiscId;
 
-# MusicBrainz disc ID, CDDB ID i toc string iz TOC-a. Cist Perl, bez Slim zavisnosti.
+# MusicBrainz disc ID, CDDB ID and toc string from the TOC. Pure Perl, no Slim dependencies.
 #
 # TOC: { first => 1, last => 9, leadout => LBA, tracks => [ { n, lba, data }, ... ] }
-# Svi LBA su BEZ +150 ofseta; ofset se dodaje ovde.
+# All LBAs are WITHOUT the +150 offset; the offset is added here.
 
 use strict;
 use warnings;
@@ -14,16 +14,16 @@ use MIME::Base64 ();
 
 use constant FRAMES_PER_SEC => 75;
 use constant PREGAP         => 150;
-use constant ENHANCED_GAP   => 11400;    # razmak izmedju poslednje audio i data sesije
+use constant ENHANCED_GAP   => 11400;    # gap between the last audio session and the data session
 
-# Audio pesme po redu (bez data pesama).
+# Audio tracks in order (without data tracks).
 sub audio_tracks {
 	my ($toc) = @_;
 	return grep { !$_->{data} } sort { $a->{n} <=> $b->{n} } @{ $toc->{tracks} || [] };
 }
 
-# Leadout koji vazi za audio deo: kod enhanced CD-a (data pesma posle audio pesama)
-# audio zavrsava 11400 frejmova pre prve data pesme, inace je to leadout diska.
+# Leadout that applies to the audio part: on an enhanced CD (data track after the audio tracks)
+# audio ends 11400 frames before the first data track, otherwise it is the disc leadout.
 sub _audio_leadout {
 	my ($toc) = @_;
 	my @audio = audio_tracks($toc);
@@ -63,7 +63,7 @@ sub _digit_sum {
 	return $sum;
 }
 
-# CDDB (freedb) ID: sve pesme, ukljucujuci data, i pravi leadout diska.
+# CDDB (freedb) ID: all tracks, including data, and the real disc leadout.
 sub cddb_id {
 	my ($toc) = @_;
 	my @tracks = sort { $a->{n} <=> $b->{n} } @{ $toc->{tracks} || [] };
@@ -74,7 +74,7 @@ sub cddb_id {
 	return sprintf('%08x', (($n % 255) << 24) | ($t << 8) | scalar(@tracks));
 }
 
-# { broj pesme => sekunde } za audio pesme, zaokruzeno na najblize; iz razlike LBA.
+# { track number => seconds } for audio tracks, rounded to the nearest; from the LBA difference.
 sub track_lengths {
 	my ($toc) = @_;
 	my @audio = audio_tracks($toc);

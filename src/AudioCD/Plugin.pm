@@ -1,10 +1,10 @@
 package Plugins::AudioCD::Plugin;
 
-# Veza AudioCD jedinica sa Lyrion-om: prefs, CLI komande ['audiocd', ...], audiocd:// handler,
-# Jobs backend na LMS event loop-u, pomocni proces za drajv, HTTP za metapodatke i omot, obavestenja.
-# Pravila stanja su u State.pm (cist Perl, testiran); ovde je samo LMS sloj.
-# U LMS procesu nema ioctl-a na drajvu: status, TOC i rezervni CDROMEJECT rade u pomocnom procesu
-# audiocd-drive (DriveHelper.pm, preko DriveClient.pm), jer ioctl na disku koji se zavrce blokira sekundama.
+# Binds the AudioCD units to Lyrion: prefs, CLI commands ['audiocd', ...], audiocd:// handler,
+# Jobs backend on the LMS event loop, the drive helper process, HTTP for metadata and cover, notifications.
+# The state rules are in State.pm (pure Perl, tested); here is only the LMS layer.
+# There is no ioctl on the drive in the LMS process: status, TOC and fallback CDROMEJECT run in the helper process
+# audiocd-drive (DriveHelper.pm, via DriveClient.pm), because an ioctl on a disc that is spinning up blocks for seconds.
 
 use strict;
 use warnings;
@@ -53,14 +53,14 @@ use Plugins::AudioCD::Tools;
 
 our $VERSION = '0.1.0';
 
-use constant HELPER_POLL   => 2;     # s, polling drajva u pomocnom procesu (rezerva za udev)
-use constant SYNC_INTERVAL => 1;     # s, pauza pomocnika prati zauzet drajv (i odlozena provera)
-use constant START_DELAY   => 3;     # s, pokretanje pomocnika posle starta
+use constant HELPER_POLL   => 2;     # s, drive polling in the helper process (fallback for udev)
+use constant SYNC_INTERVAL => 1;     # s, the helper pause follows a busy drive (and the postponed check)
+use constant START_DELAY   => 3;     # s, starting the helper after startup
 use constant HTTP_TIMEOUT  => 15;
 use constant OFFSET_TIMEOUT => 60;    # s, the AccurateRip drive list is about 1.7 MB
-use constant EJECT_DELAY   => 1.5;   # s, posle prekida posla pa izbacivanje
-use constant RUN_CMD_LIMIT => 10;    # s, cd-info se ubija posle ovoliko (= Lookup CDTEXT_TIMEOUT)
-use constant EJECT_TRIES   => 20;    # najvise toliko pokusaja (po EJECT_DELAY) da procesi oslobode drajv
+use constant EJECT_DELAY   => 1.5;   # s, after interrupting a job, then eject
+use constant RUN_CMD_LIMIT => 10;    # s, cd-info is killed after this long (= Lookup CDTEXT_TIMEOUT)
+use constant EJECT_TRIES   => 20;    # at most this many attempts (every EJECT_DELAY) for processes to release the drive
 
 my $UA = "AudioCD/$VERSION ( https://github.com/nas963/lyrion-cd-plugin )";
 
@@ -73,35 +73,35 @@ my $log = Slim::Utils::Log->addLogCategory({
 
 my ($STATE, $CACHE, $RIPPER, $META, $DRIVE, $SYNC, $DRIVE_START);
 
-# Koren za -I pomocnog procesa: folder koji sadrzi Plugins/AudioCD.
+# Root for -I of the helper process: the folder that contains Plugins/AudioCD.
 my $PLUGIN_ROOT = do {
 	my $f = File::Spec->rel2abs($INC{'Plugins/AudioCD/Plugin.pm'} // __FILE__);
 	$f =~ s{/Plugins/AudioCD/Plugin\.pm\z}{};
 	$f;
 };
-my %TIMERS;      # aktivni LMS tajmeri ovog plugina (gase se u shutdownPlugin)
+my %TIMERS;      # active LMS timers of this plugin (stopped in shutdownPlugin)
 my %CHILD_W;     # EV child watcher-i po pid-u
-my %RUN_CMD;     # cd-info poslovi: drze drajv (pomocni proces je tada u pauzi)
-my (%MOVING, %MOVING_JOB, %MOVE_STATE);    # premestanja u biblioteku u toku (po id-u rip-a), njihovi cp poslovi i ishod (moving / last_error / warning)
-use constant MOVE_LIMIT => 1800;    # s, cp se ubija posle ovoliko
+my %RUN_CMD;     # cd-info jobs: they hold the drive (the helper process is paused then)
+my (%MOVING, %MOVING_JOB, %MOVE_STATE);    # moves to the library in progress (by rip id), their cp jobs and outcome (moving / last_error / warning)
+use constant MOVE_LIMIT => 1800;    # s, cp is killed after this long
 
 sub getDisplayName { return 'PLUGIN_AUDIOCD' }
 
-# ProtocolHandler: metapodaci diska (trenutni ili iz MetaCache-a).
+# ProtocolHandler: disc metadata (current or from the MetaCache).
 sub disc_info {
 	my ($discid) = @_;
 	return $STATE ? $STATE->disc_info($discid) : undef;
 }
 
-# ProtocolHandler: audiocd:// pesma se pusta, a kes ne izvlaci taj disk -> pokreni ga (ista
-# pravila zauzetog drajva kao Play, lista plejera se ne dira). -> ($ok, $err)
+# ProtocolHandler: an audiocd:// track is played, and the cache is not extracting that disc -> start it (same
+# busy-drive rules as Play, the player list is not touched). -> ($ok, $err)
 sub ensure_cached {
 	my ($discid, $n) = @_;
 	return (undef, { error => 'not_available' }) unless $STATE;
 	return $STATE->request_cache($discid, $n);
 }
 
-# ---------- tajmeri i Jobs backend ----------
+# ---------- timers and Jobs backend ----------
 
 sub _timer {
 	my ($secs, $cb) = @_;
@@ -121,7 +121,7 @@ sub _cancel_timer {
 	return;
 }
 
-# LMS-ov EV sam pokuplja decu (SIGCHLD), pa status procesa stize preko EV::child.
+# The LMS EV reaps children itself (SIGCHLD), so the process status arrives via EV::child.
 sub _io_backend {
 	return {
 		add_read     => sub { my ($fh, $cb) = @_; Slim::Networking::Select::addRead($fh, sub { $cb->($fh) }) },
@@ -140,12 +140,12 @@ sub _io_backend {
 	};
 }
 
-# ---------- pomocne ----------
+# ---------- helpers ----------
 
 sub _device { my $d = $prefs->get('device'); return defined $d && length $d ? $d : '/dev/cdrom' }
 
-# LMS muzicki folderi (audio). getMediaDirs daje bajtove (encode_locale), a prefs i CLI su karakteri:
-# dekodira se ovde, bajtovi samo na granici sa fs (Naming::fs_bytes).
+# LMS music folders (audio). getMediaDirs gives bytes (encode_locale), and prefs and the CLI are characters:
+# decoded here, bytes only at the boundary with the fs (Naming::fs_bytes).
 sub media_dirs {
 	return [ map { Slim::Utils::Unicode::utf8decode_locale($_) } grep { defined && length } @{ Slim::Utils::Misc::getMediaDirs('audio') || [] } ];
 }
@@ -167,10 +167,10 @@ sub _http_get {
 	return;
 }
 
-# Lookup run_cmd: cd-info preko Jobs-a. Lookup vec dodaje nice/ionice (Ruling 12); ovde se samo
-# /usr/bin/cd-info zamenjuje alatom iz Tools::find (Ruling 11). Izlaz se vraca kao UTF-8 bajtovi.
-# cd-info na disku bez CD-Text-a zna da radi i par minuta i sve vreme drzi drajv: ubija se posle
-# RUN_CMD_LIMIT s, a pomocni proces miruje (pauza) dok cd-info drzi drajv.
+# Lookup run_cmd: cd-info via Jobs. Lookup already adds nice/ionice (Ruling 12); here only
+# /usr/bin/cd-info is replaced with the tool from Tools::find (Ruling 11). The output is returned as UTF-8 bytes.
+# cd-info on a disc without CD-Text can run for a few minutes and holds the drive the whole time: it is killed after
+# RUN_CMD_LIMIT s, and the helper process stays idle (paused) while cd-info holds the drive.
 sub _run_cmd {
 	my ($argv, $cb) = @_;
 	my @a = @$argv;
@@ -186,7 +186,7 @@ sub _run_cmd {
 		on_exit => sub {
 			delete $RUN_CMD{$pid} if defined $pid;
 			$cb->(join '', map { Encode::encode('UTF-8', $_) . "\n" } @out);
-			$STATE->on_lookup_idle if $STATE && !%RUN_CMD;    # odlozeni automatski rip
+			$STATE->on_lookup_idle if $STATE && !%RUN_CMD;    # postponed automatic rip
 			$STATE->on_jobs_changed if $STATE;
 		},
 	);
@@ -226,7 +226,7 @@ sub _offset_lookup {
 	return;
 }
 
-# Omot: URL-ovi redom, prvi uspesan se upisuje u $dest (preko .tmp + rename).
+# Cover: URLs in order, the first successful one is written to $dest (via .tmp + rename).
 sub _fetch_cover {
 	my ($urls, $dest, $cb) = @_;
 	my @todo = @$urls;
@@ -264,7 +264,7 @@ sub _fetch_cover {
 	return;
 }
 
-# Plejer za automatsko pustanje: povezan i trenutno ne svira.
+# Player for automatic playback: connected and not playing right now.
 sub _auto_player {
 	my $id = $prefs->get('autoPlayPlayer');
 	return (undef, 'no player selected') unless defined $id && length $id;
@@ -274,7 +274,7 @@ sub _auto_player {
 	return ($client->id, undef);
 }
 
-# Play: cela lista diska na plejeru, start od izabrane pesme.
+# Play: the whole disc list on the player, starting from the chosen track.
 sub _play {
 	my ($client_id, $urls, $idx) = @_;
 	my $client = defined $client_id ? Slim::Player::Client::getClient($client_id) : undef;
@@ -297,8 +297,8 @@ sub _play {
 	return (1, undef);
 }
 
-# Disk vise nije u drajvu: plejeri staju ako sviraju (ili pauziraju) njegovu pesmu, a pesme tog diska
-# se uklanjaju iz liste. Ostale pesme ostaju.
+# The disc is no longer in the drive: players stop if they are playing (or paused on) its track, and that disc's tracks
+# are removed from the list. Other tracks stay.
 sub _released {
 	my ($discid) = @_;
 	my %seen;
@@ -313,30 +313,30 @@ sub _released {
 	return;
 }
 
-# Zivi procesi koji mogu da drze drajv (cd-info, cd-paranoia, cyanrip, eject, i oni koji jos
-# umiru posle kill-a); premestanja u biblioteku (cp) i pomocni proces za drajv se ne racunaju.
+# Live processes that can hold the drive (cd-info, cd-paranoia, cyanrip, eject, and those still
+# dying after a kill); moves to the library (cp) and the drive helper process do not count.
 sub _drive_procs {
 	my $helper = $DRIVE && $DRIVE->job && $DRIVE->job->is_running ? 1 : 0;
 	my $n = Plugins::AudioCD::Jobs::running_count() - scalar(keys %MOVING_JOB) - $helper;
 	return $n > 0 ? $n : 0;
 }
 
-# Pomocni proces miruje dok drajv cita drugi proces (cyanrip, cd-info, eject; ne i cd-paranoia za Play) ili
-# izbacivanje jos traje; poziva se na svaku promenu posla i tajmerom (SYNC_INTERVAL).
-# Pauza je asinhrona (poruka na stdin pomocnika) i salje se tek POSLE pokretanja posla, i zaustavlja
-# samo polling, ne zahtev koji pomocnik vec radi. Polling (ioctl CDROM_DRIVE_STATUS) traje milisekunde,
-# ali TOC zahtev na disku koji se tek zavrce traje sekundama. Zato:
-# - izbacivanje (_eject) ceka dok pomocnik ima zahtev u toku (DriveClient::pending_count), pa alat
-#   eject ne krece usred TOC ioctl-a;
-# - cd-paranoia/cyanrip mogu da krenu dok TOC jos traje (Play tokom ponovnog citanja); to je bezopasno:
-#   uredjaj je otvoren sa O_NONBLOCK i deljeno (ne O_EXCL), svi samo citaju, a ako TOC zbog toga pukne,
-#   State zadrzava ucitan disk (obican load dok drajv radi posao).
-# Ceka se, ako ista, pomocni proces, ne LMS.
-# Prelaz pauza -> rad: State zaboravlja poslednji status drajva, pa DISC_OK koji pomocnik ponovo javi
-# posle resume cita TOC (disk je mozda zamenjen tokom posla; isti disk: load je no-op).
+# The helper process stays idle while another process reads the drive (cyanrip, cd-info, eject; not cd-paranoia for Play) or
+# an eject is still in progress; called on every job change and by a timer (SYNC_INTERVAL).
+# The pause is asynchronous (a message on the helper's stdin) and is sent only AFTER the job starts, and it stops
+# only polling, not a request the helper is already working on. Polling (ioctl CDROM_DRIVE_STATUS) takes milliseconds,
+# but a TOC request on a disc that is just spinning up takes seconds. Therefore:
+# - eject (_eject) waits while the helper has a request in progress (DriveClient::pending_count), so the eject
+#   tool does not start in the middle of a TOC ioctl;
+# - cd-paranoia/cyanrip can start while the TOC is still in progress (Play during a re-read); that is harmless:
+#   the device is opened with O_NONBLOCK and shared (not O_EXCL), all only read, and if the TOC fails because of it,
+#   State keeps the loaded disc (plain load while the drive is busy with a job).
+# If anything waits, it is the helper process, not LMS.
+# Transition pause -> work: State forgets the last drive status, so the DISC_OK that the helper reports again
+# after resume reads the TOC (the disc may have been replaced during the job; same disc: load is a no-op).
 sub _sync_drive {
 	return unless $DRIVE && $STATE;
-	# izvlacenje za Play ne pauzira: disk izvadjen ili zamenjen usred izvlacenja mora da se vidi odmah
+	# extraction for Play does not pause: a disc removed or replaced in the middle of extraction must be seen right away
 	my $busy = $STATE->drive_busy !~ /^(?:none|cache)\z/ || $STATE->eject_pending ? 1 : 0;
 	$STATE->on_drive_resumed if $DRIVE->paused && !$busy;
 	$DRIVE->set_paused($busy);
@@ -345,12 +345,12 @@ sub _sync_drive {
 
 sub _sync_tick {
 	_sync_drive();
-	eval { $STATE->on_jobs_changed if $STATE; 1 } or $log->error("deferred check: $@");    # npr. kraj eject alata
+	eval { $STATE->on_jobs_changed if $STATE; 1 } or $log->error("deferred check: $@");    # for example the end of the eject tool
 	$SYNC = _timer(SYNC_INTERVAL, \&_sync_tick);
 	return;
 }
 
-# Talasni oblik pesme (Wave.pm) racuna se u posebnom perl procesu, iz gotovog fajla u kesu.
+# The track waveform (Wave.pm) is computed in a separate perl process, from the finished file in the cache.
 sub _wave_helper {
 	my $perl = defined $^X && -x $^X ? $^X : '/usr/bin/perl';
 	return [ $perl, '-I', $PLUGIN_ROOT, '-MPlugins::AudioCD::Wave', '-e', 'Plugins::AudioCD::Wave::main()' ];
@@ -364,9 +364,9 @@ sub _helper_argv {
 		'--dev', _device(), '--poll', ($prefs->get('polling') ? HELPER_POLL : 0), ($paused ? '--paused' : ())) ];
 }
 
-# Izbacivanje: alat `eject` preko Jobs-a (USB slim drajvovi ignorisu CDROMEJECT ioctl); ako alata
-# nema, CDROMEJECT radi pomocni proces (Eject::eject_async + DriveClient::eject).
-# $done->() se zove tacno jednom kad je izbacivanje pokusano ili napusteno (State: eject_pending).
+# Eject: the `eject` tool via Jobs (USB slim drives ignore the CDROMEJECT ioctl); if the tool is
+# missing, the helper process does CDROMEJECT (Eject::eject_async + DriveClient::eject).
+# $done->() is called exactly once when the eject was tried or abandoned (State: eject_pending).
 sub _eject {
 	my ($was_busy, $done) = @_;
 	my $fired = 0;
@@ -377,9 +377,9 @@ sub _eject {
 			fallback => sub { my ($d, $cb) = @_; $DRIVE ? $DRIVE->eject($d, $cb) : $cb->(0, 'helper') });
 		_sync_drive();
 	};
-	_sync_drive();    # eject_pending: pomocnik u pauzu (bez novog polling-a) pre nego sto eject alat dotakne drajv
-	# Drajv drzi proces (cd-info, cd-paranoia, cyanrip umiru asinhrono posle prekida) ili zahtev
-	# pomocniku jos traje (TOC ioctl na disku koji se zavrce zna da traje sekundama; pauza ga ne prekida).
+	_sync_drive();    # eject_pending: helper into pause (no new polling) before the eject tool touches the drive
+	# A process holds the drive (cd-info, cd-paranoia, cyanrip die asynchronously after an interrupt) or a request
+	# to the helper is still running (a TOC ioctl on a disc that is spinning up can take seconds; the pause does not interrupt it).
 	my $busy = sub { _drive_procs() > 0 || ($DRIVE && $DRIVE->pending_count) ? 1 : 0 };
 	return $do->() unless $was_busy || $busy->();
 	Plugins::AudioCD::Eject::when_drive_free(
@@ -396,7 +396,7 @@ sub _eject {
 	return;
 }
 
-# Kraj ripa: kratka poruka na svim ukljucenim plejerima.
+# End of a rip: a short message on all players that are on.
 sub _notify {
 	my ($e) = @_;
 	my $res = $e->{result} // '';
@@ -415,7 +415,7 @@ sub _notify {
 
 sub _missing_tools { return Plugins::AudioCD::Tools::missing('cyanrip', 'cd-paranoia', 'flac') }
 
-# Kes za Play pripada pluginu: pri startu se brise sve sto je ostalo.
+# The Play cache belongs to the plugin: at startup everything left over is deleted.
 sub _clear_dir {
 	my ($dir) = @_;
 	opendir(my $dh, $dir) or return;
@@ -429,9 +429,9 @@ sub _clear_dir {
 	return;
 }
 
-# ---------- meni (My Music) i Material ----------
+# ---------- menu (My Music) and Material ----------
 
-# Cvor "Audio CD" u My Music (aplikacije, Material); pesme/akcije su u Menu.pm.
+# "Audio CD" node in My Music (apps, Material); tracks/actions are in Menu.pm.
 sub _register_menu {
 	Slim::Menu::BrowseLibrary->registerNode(Plugins::AudioCD::Menu::node(sub {
 		my ($client, $cb, $args) = @_;
@@ -443,7 +443,7 @@ sub _register_menu {
 	return;
 }
 
-# Blok u <prefs>/material-skin/custom.js koji ucitava audiocd-material.js; Unified Music blok se ne dira.
+# Block in <prefs>/material-skin/custom.js that loads audiocd-material.js; the Unified Music block is not touched.
 sub _install_material_bridge {
 	my $dir = catdir(Slim::Utils::Prefs::dir(), 'material-skin');
 	eval { Plugins::AudioCD::MaterialBridge::install($dir); 1 } or $log->error("Material Skin block not installed: $@");
@@ -465,7 +465,7 @@ sub initPlugin {
 	$META = Plugins::AudioCD::MetaCache->new(dir => catdir($base, 'meta'));
 
 	my $play = catdir($base, 'play');
-	# /run je mali tmpfs: za svaki novi disk Cache bira prvi kandidat sa dovoljno mesta (df sa rokom)
+	# /run is a small tmpfs: for each new disc Cache chooses the first candidate with enough space (df with a deadline)
 	my @cand = ('/run/audiocd', '/dev/shm/audiocd', $play);
 	my $cdir = Plugins::AudioCD::Cache::cache_dir(candidates => \@cand);
 	unless ($cdir) {
@@ -494,7 +494,7 @@ sub initPlugin {
 		run_cmd  => \&_run_cmd,
 		timer    => sub { _timer(@_); return },
 		version  => $VERSION,
-		device   => \&_device,    # zivo: promena podesavanja vazi bez restarta
+		device   => \&_device,    # live: a settings change applies without a restart
 	);
 
 	my $last_status = '';
@@ -535,7 +535,7 @@ sub initPlugin {
 	_register_menu();
 	_install_material_bridge();
 
-	# Web stranica (omot, stavka u Extras) i podesavanja
+	# Web page (cover, item in Extras) and settings
 	require Plugins::AudioCD::Web;
 	Plugins::AudioCD::Web->init(metacache => $META);
 	require Plugins::AudioCD::Settings;
@@ -560,8 +560,8 @@ sub initPlugin {
 	);
 	Slim::Control::Request::addDispatch([ 'audiocd', $_ ], $cmd{$_}) for keys %cmd;
 
-	# Pomocni proces za drajv (status, TOC, rezervni CDROMEJECT): prvi status stize posle starta
-	# (auto-load ako je disk unutra), pa samo promene; LMS proces ne radi ioctl.
+	# Drive helper process (status, TOC, fallback CDROMEJECT): the first status arrives after startup
+	# (auto-load if a disc is inside), then only changes; the LMS process does no ioctl.
 	$DRIVE = Plugins::AudioCD::DriveClient->new(
 		argv         => \&_helper_argv,
 		spawn        => sub { Plugins::AudioCD::Jobs->spawn(@_) },
@@ -589,12 +589,12 @@ sub shutdownPlugin {
 	Slim::Menu::BrowseLibrary->deregisterNode('audiocd');
 	_cancel_timer($SYNC);
 	_cancel_timer($DRIVE_START);
-	$STATE->begin_shutdown if $STATE;    # odgovori 'helper' iz DriveClient::stop se ignorisu (bez prolaznog 'error')
+	$STATE->begin_shutdown if $STATE;    # 'helper' answers from DriveClient::stop are ignored (no transient 'error')
 	$DRIVE->stop if $DRIVE;    # quit + EOF + kill pre Jobs::kill_all
 	undef $DRIVE;
 	_cancel_timer($_) for values %TIMERS;
 	%TIMERS = ();
-	$STATE->shutdown if $STATE;    # Jobs::kill_all, Cache::clear, ostaci rip-ova
+	$STATE->shutdown if $STATE;    # Jobs::kill_all, Cache::clear, rip leftovers
 	%CHILD_W = ();
 	%RUN_CMD = ();
 	%MOVING = %MOVING_JOB = %MOVE_STATE = ();
@@ -626,13 +626,13 @@ sub _param {
 
 sub _cli_load {
 	my ($request) = @_;
-	# TOC cita pomocni proces: odgovor odmah (started), stanje 'reading', rezultat stize kasnije
+	# The helper process reads the TOC: answer right away (started), state 'reading', the result arrives later
 	my ($ok, $err, $what) = $STATE->on_load(offline => _param($request, 'offline') ? 1 : 0, force => _param($request, 'force') ? 1 : 0);
 	_done($request, $ok, $err, status => $STATE->snapshot->{status}, ($what // '') eq 'started' ? (started => 1) : ());
 }
 
-# udev: disk izvadjen. Pravila (provera drajva samo kad je slobodan, asinhrono preko pomocnog procesa;
-# eject_after rip se ne prekida) su u State.
+# udev: disc removed. The rules (drive check only when it is free, asynchronously via the helper process;
+# an eject_after rip is not interrupted) are in State.
 sub _cli_eject_event {
 	my ($request) = @_;
 	my ($ok, $err, $what) = $STATE->on_eject_event;
@@ -660,12 +660,12 @@ sub _cli_play {
 
 sub _cli_rip {
 	my ($request) = @_;
-	# 'flac' (nivo) se prihvata i ignorise: cyanrip nema opciju za nivo (Ruling 15)
+	# 'flac' (level) is accepted and ignored: cyanrip has no option for the level (Ruling 15)
 	my ($id, $err) = $STATE->request_rip(
 		profile => _param($request, 'profile'),
 		dir     => _param($request, 'dir'),
 		eject   => _param($request, 'eject'),
-		stop_cache => _param($request, 'stop_cache') ? 1 : 0,    # prvo prekini izvlacenje za slusanje
+		stop_cache => _param($request, 'stop_cache') ? 1 : 0,    # first interrupt extraction for listening
 	);
 	_done($request, $id, $err, id => $id);
 }
@@ -712,8 +712,8 @@ sub _cli_history {
 	$request->setStatusDone;
 }
 
-# audiocd wave discid:<id> track:<n> -> points, peak [...], rms [...] (0..1000), ili error not_ready
-# (pesma jos nije u kesu ili talas nije izracunat; tada ide prva u red za racunanje).
+# audiocd wave discid:<id> track:<n> -> points, peak [...], rms [...] (0..1000), or error not_ready
+# (the track is not in the cache yet or the waveform is not computed; then it goes first in the computation queue).
 sub _cli_wave {
 	my ($request) = @_;
 	my ($discid, $n) = (_param($request, 'discid'), _param($request, 'track'));
@@ -726,7 +726,7 @@ sub _cli_wave {
 	_done($request, 1, undef, %$w);
 }
 
-# Brise istoriju ripova (ne albume na disku); unos cije premestanje u biblioteku jos traje ostaje.
+# Clears the rip history (not the albums on disk); an entry whose move to the library is still in progress stays.
 sub _cli_history_clear {
 	my ($request) = @_;
 	my $n = $RIPPER->clear_history(keep => sub { $MOVING{ $_[0]{id} // '' } ? 1 : 0 });
@@ -735,7 +735,7 @@ sub _cli_history_clear {
 	_done($request, 1, undef, removed => $n);
 }
 
-# Premesti u biblioteku (Library.pm iz Task 13): samo ispod LMS muzickih foldera.
+# Move to library (Library.pm from Task 13): only under LMS music folders.
 sub _cli_move {
 	my ($request) = @_;
 	my $id = _param($request, 'id');
@@ -746,7 +746,7 @@ sub _cli_move {
 	return _done($request, undef, { error => 'not_available' }) unless eval { require Plugins::AudioCD::Library; 1 };
 	my ($dest, $err);
 	if (defined(my $dir = _param($request, 'dir'))) {
-		# izabrani folder (npr. <Muzika>/CD/<Izvodjac>) + ime foldera albuma
+		# chosen folder (for example <Music>/CD/<Artist>) + album folder name
 		($dest, $err) = Plugins::AudioCD::Library::plan_move_to($e->{path}, $dir, _param($request, 'name'), _rips_dir(), media_dirs());
 	}
 	else {
@@ -757,8 +757,8 @@ sub _cli_move {
 	return _done($request, undef, { error => $err }) if $err;
 	return _done($request, undef, { error => 'busy' }) if $MOVING{$id};
 
-	# Asinhrono: kopiranje na drugi disk (EXDEV) ide u spoljnom procesu (cp), LMS petlja ne blokira.
-	# CLI odmah odgovara; kraj premestanja azurira istoriju i stanje, pa skenira samo taj folder.
+	# Asynchronous: copying to another disk (EXDEV) runs in an external process (cp), the LMS loop does not block.
+	# The CLI answers right away; the end of the move updates the history and state, then scans only that folder.
 	$MOVING{$id} = 1;
 	$MOVE_STATE{$id} = { moving => 1 };
 	my ($timed_out, @sync, @cp_out);
@@ -768,7 +768,7 @@ sub _cli_move {
 			my ($argv, $on_exit) = @_;
 			my $job = Plugins::AudioCD::Jobs->spawn(
 				argv    => [ Plugins::AudioCD::Jobs::low_prio(@$argv) ],
-				on_line => sub { push @cp_out, $_[0]; shift @cp_out if @cp_out > 5 },    # poruke cp-a za log
+				on_line => sub { push @cp_out, $_[0]; shift @cp_out if @cp_out > 5 },    # cp messages for the log
 				on_exit => sub { delete $MOVING_JOB{$id}; $on_exit->(@_) },
 			);
 			$MOVING_JOB{$id} = $job;
@@ -785,13 +785,13 @@ sub _cli_move {
 				$STATE->on_rip_change if $STATE;
 				return;
 			}
-			# uspeh (i sa upozorenjem): istorija, stanje i skeniranje samo tog foldera
+			# success (with a warning too): history, state and a scan of only that folder
 			$MOVE_STATE{$id} = $warn ? { warning => $warn } : {};
 			delete $MOVE_STATE{$id} unless %{ $MOVE_STATE{$id} };
 			$log->warn("move to library: $warn") if $warn;
 			$RIPPER->update_path($id, $dest);
 			$STATE->on_rip_change if $STATE;
-			# LMS preskace rescan dok traje drugo skeniranje: ceka se kraj (najvise 30 min)
+			# LMS skips a rescan while another scan runs: it waits for the end (at most 30 min)
 			Plugins::AudioCD::Library::rescan_when_idle($dest,
 				still_scanning => sub { eval { Slim::Music::Import->stillScanning } ? 1 : 0 },
 				timer          => sub { _timer(@_); return },
@@ -800,12 +800,12 @@ sub _cli_move {
 			);
 		},
 	);
-	# greska koja je nastala odmah (busy, exists, mkdir...) ide u odgovor
+	# an error that happened right away (busy, exists, mkdir...) goes into the answer
 	return _done($request, undef, { error => $sync[1] || 'move_failed' }) if @sync && !$sync[0];
 	_done($request, 1, undef, started => 1, dest => $dest, $sync[2] ? (warning => $sync[2]) : ());
 }
 
-# Pregled foldera biblioteke za izbor odredista (path prazan = muzicki folderi).
+# Browsing library folders to choose the destination (empty path = music folders).
 sub _cli_browse {
 	my ($request) = @_;
 	require Plugins::AudioCD::Library;

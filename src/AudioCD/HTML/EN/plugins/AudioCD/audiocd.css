@@ -39,7 +39,7 @@
   }
 }
 
-/* Unutar Material Skin iframe-a JS postavlja data-theme i boje (adoptMaterial); ovo su samo semanticke boje */
+/* Inside the Material Skin iframe JS sets data-theme and the colors (adoptMaterial); these are only semantic colors */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #14161a; --card: #1e2127; --text: #e8eaee; --muted: #9aa3b0; --line: #333944;
@@ -138,13 +138,13 @@ button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(
 button.small { min-height: 32px; padding: 2px 10px; font-size: 0.9rem; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* displej kao na CD plejeru: namerno taman u obe teme */
+/* display like on a CD player: dark on purpose in both themes */
 button.lcd, button.lcd:hover:not(:disabled) {
   display: block; width: 100%; margin-top: 14px; padding: 12px 16px; text-align: left;
   background: #0a1114; color: #62e6f5; border: 1px solid #26343a; border-radius: 10px;
 }
 button.lcd:disabled { opacity: 1; cursor: default; }
-/* talasni oblik pesme ispod displeja (kao kod Roon-a): iste boje, displej se ne menja */
+/* track waveform below the display (as in Roon): same colors, the display does not change */
 canvas.wave { display: block; width: 100%; height: 56px; margin-top: 6px; padding: 6px 16px; box-sizing: border-box;
   background: #0a1114; border: 1px solid #26343a; border-radius: 10px; cursor: pointer; }
 canvas.wave[hidden] { display: none; }
@@ -268,7 +268,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ed-row .n { color: var(--muted); text-align: right; }
 .ed-row input.ed-artist { grid-column: 2; font-size: 0.9rem; }
 
-/* Unutar Material Skin iframe-a: bez naslova (Material ga vec prikazuje), uze margine, prozirna pozadina kartica */
+/* Inside the Material Skin iframe: no title (Material already shows it), narrower margins, transparent card background */
 .embedded .wrap { max-width: none; padding: 4px 8px 16px; }
 .embedded #h-title { display: none; }
 .embedded .top { justify-content: flex-end; }
@@ -282,7 +282,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
   .tracks li { grid-template-columns: 1.6rem minmax(0, 1fr) auto auto; gap: 6px; }
 }
 
-/* izbor foldera biblioteke (folderpick.js) */
+/* library folder choice (folderpick.js) */
 .fp-dialog { width: min(640px, 94vw); }
 .fp-form h3 { margin-top: 0; }
 .fp-nav { display: flex; gap: 6px; margin-bottom: 6px; }

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Upis plugina i njegovog repozitorijuma u LMS prefs/plugin/extensions.prefs.
+"""Registers a plugin and its repository in LMS prefs/plugin/extensions.prefs.
 
-    python3 lms-repo.py add <extensions.prefs> <Ime> <repo.xml url>
-    python3 lms-repo.py remove <extensions.prefs> <Ime> <repo.xml url>
+    python3 lms-repo.py add <extensions.prefs> <Name> <repo.xml url>
+    python3 lms-repo.py remove <extensions.prefs> <Name> <repo.xml url>
 
-"plugin:" je spisak plugina koje LMS vodi kao instalirane iz repozitorijuma, a "repos:" dodatni
-repozitorijumi. Posle "add" LMS plugin azurira sam (Podesavanja > Plugins), kao bilo koji drugi.
-LMS mora da stoji dok se fajl menja (pri gasenju upisuje svoje prefs). Ostale linije se ne diraju.
-Isti fajl je u AudioCD, AudioIn i Unified Music paketu.
+"plugin:" is the list of plugins that LMS keeps as installed from a repository, and "repos:" the extra
+repositories. After "add" LMS updates the plugin itself (Settings > Plugins), like any other.
+LMS must be stopped while the file changes (it writes its prefs on shutdown). Other lines are not touched.
+The same file is in the AudioCD, AudioIn and Unified Music packages.
 """
 import os
 import re
@@ -15,7 +15,7 @@ import sys
 
 
 def block(lines, key, cont):
-    """(start, end) bloka "key:" sa linijama koje ga nastavljaju, ili (None, None)."""
+    """(start, end) of the "key:" block with the lines that continue it, or (None, None)."""
     for i, l in enumerate(lines):
         if re.match(r'^%s:' % key, l):
             end = i + 1
@@ -33,7 +33,7 @@ def main():
     if not lines:
         lines = ['---', '_version: 4', 'auto: 0', 'plugin: {}', 'repos: []', 'useUnsupported: 0']
 
-    # plugin: { Ime: 1, ... } (kao mapa ispod kljuca; "{}" kad je prazno)
+    # plugin: { Name: 1, ... } (as a map under the key; "{}" when empty)
     start, end = block(lines, 'plugin', lambda l: l.startswith((' ', '\t')))
     have = {}
     if start is not None:
@@ -51,7 +51,7 @@ def main():
     else:
         lines[start:end] = new
 
-    # repos: [ url, ... ] (u jednoj liniji "[...]" ili kao "- url" ispod)
+    # repos: [ url, ... ] (in one line "[...]" or as "- url" below)
     start, end = block(lines, 'repos', lambda l: l.startswith((' ', '\t', '-')))
     repos = []
     if start is not None:

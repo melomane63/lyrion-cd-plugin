@@ -1,42 +1,42 @@
 package Plugins::AudioCD::State;
 
-# Stanje diska u drajvu i pravila za poslove (Play keš, rip). Cist Perl, bez Slim zavisnosti:
-# sve sto dira LMS, drajv ili mrezu se ubacuje (Plugin.pm vezuje na LMS, testovi na lazne objekte).
+# State of the disc in the drive and rules for jobs (Play cache, rip). Pure Perl, no Slim dependencies:
+# everything that touches LMS, the drive or the network is injected (Plugin.pm binds it to LMS, tests to fake objects).
 #
-# Zavisnosti (new):
-#   pref        => sub($kljuc) -> vrednost iz plugin.audiocd prefs-a        (obavezno)
-#   request_toc => sub($dev, $cb->($toc, $err))  TOC asinhrono (pomocni proces) (obavezno)
-#   lookup      => objekat sa ->lookup($toc, $cb, offline => 0|1)          (obavezno)
-#   metacache   => Plugins::AudioCD::MetaCache                             (obavezno)
-#   cache       => Plugins::AudioCD::Cache                                 (obavezno)
-#   ripper      => Plugins::AudioCD::Ripper                                (obavezno)
-#   rips_dir    => sub -> podrazumevani folder za rip-ove
-#   media_dirs  => sub -> [LMS muzicki folderi] (karakteri); rip dir iz zahteva samo ispod njih ili rips_dir
+# Dependencies (new):
+#   pref        => sub($key) -> value from the plugin.audiocd prefs        (required)
+#   request_toc => sub($dev, $cb->($toc, $err))  TOC asynchronously (helper process) (required)
+#   lookup      => object with ->lookup($toc, $cb, offline => 0|1)          (required)
+#   metacache   => Plugins::AudioCD::MetaCache                             (required)
+#   cache       => Plugins::AudioCD::Cache                                 (required)
+#   ripper      => Plugins::AudioCD::Ripper                                (required)
+#   rips_dir    => sub -> default folder for rips
+#   media_dirs  => sub -> [LMS music folders] (characters); rip dir from a request only under them or rips_dir
 #   fetch_cover => sub(\@urls, $dest_path, $cb->($ok))
 #   play        => sub($client_id, \@urls, $start_index) -> ($ok, $err)
-#   auto_player => sub -> ($client_id, undef) | (undef, $razlog)   plejer za onInsert = play (slobodan)
-#   released    => sub($discid)   disk vise nije u drajvu: plejeri koji ga sviraju staju, lista se cisti
-#   eject       => sub($was_busy, $done)    $done->() kad CDROMEJECT zavrsi ili odustane
-#   missing_tools => sub -> imena alata koji nedostaju
-#   notify      => sub($history_entry)       kraj ripa (kad je pref notify)
-#   kill_all    => sub                        gasenje: ubija sve procese
-#   request_status => sub($dev, $cb->($code, $err))  status drajva asinhrono (eject_event, recheck)
-#   lookup_busy => sub -> 0|1                 radi li cd-info (Lookup), koji drzi drajv
-#   kill_lookup => sub                        ubija cd-info (asinhrono)
-#   drive_procs => sub -> broj                zivih procesa na drajvu (i onih koji jos umiru)
-#   on_change   => sub                        stanje promenjeno
-#   log         => sub($nivo, $poruka)
+#   auto_player => sub -> ($client_id, undef) | (undef, $reason)   player for onInsert = play (free)
+#   released    => sub($discid)   the disc is no longer in the drive: players playing it stop, the list is cleared
+#   eject       => sub($was_busy, $done)    $done->() when CDROMEJECT finishes or gives up
+#   missing_tools => sub -> names of missing tools
+#   notify      => sub($history_entry)       end of a rip (when the notify pref is set)
+#   kill_all    => sub                        shutdown: kills all processes
+#   request_status => sub($dev, $cb->($code, $err))  drive status asynchronously (eject_event, recheck)
+#   lookup_busy => sub -> 0|1                 whether cd-info (Lookup) is running, which holds the drive
+#   kill_lookup => sub                        kills cd-info (asynchronously)
+#   drive_procs => sub -> number              live processes on the drive (and those still dying)
+#   on_change   => sub                        state changed
+#   log         => sub($level, $message)
 #
-# Pravila: drajv radi jednu stvar (cache, rip ili cd-info iz Lookup-a); dok traje rip ili cd-info nema
-# zahteva drajvu (load, eject_event). Izvlacenje za Play (cache) traje minutima, pa se status i TOC
-# tada proveravaju: otvorena fioka prekida sve, a drugi disk se ne sme citati kao stari; ioctl-ovi rade u pomocnom procesu (DriveHelper), nikad u LMS-u, pa
-# TOC i status stizu asinhrono: odgovor zamenjenog zahteva (noviji load, izbacivanje) se ignorise;
-# greske 'helper' / 'drive_timeout' u statusu ne nose informaciju o disku i ne izbacuju ga;
-# Play tokom ripa samo ako je disk ceo u kesu;
-# drugi Play istog diska koristi isti kes; izbacivanje prekida sve poslove i brise stanje diska,
-# plejeri staju (released), ali kes ostaje i brise tek kad se ubaci DRUGI disk
-# (ili pri gasenju); isti disk ponovo ubacen nastavlja izvlacenje pesama koje fale;
-# zakasneli odgovori (lookup, omot) starog diska se ignorisu (brojac generacija).
+# Rules: the drive does one thing (cache, rip or cd-info from Lookup); while a rip or cd-info runs there are no
+# requests to the drive (load, eject_event). Extraction for Play (cache) takes minutes, so status and TOC
+# are checked then: an open tray interrupts everything, and another disc must not be read as the old one; ioctls run in the helper process (DriveHelper), never in LMS, so
+# TOC and status arrive asynchronously: the answer to a superseded request (a newer load, an eject) is ignored;
+# 'helper' / 'drive_timeout' errors in the status carry no information about the disc and do not eject it;
+# Play during a rip only if the whole disc is in the cache;
+# a second Play of the same disc uses the same cache; eject interrupts all jobs and clears the disc state,
+# players stop (released), but the cache stays and is deleted only when ANOTHER disc is inserted
+# (or at shutdown); the same disc inserted again resumes extracting the missing tracks;
+# late answers (lookup, cover) for the old disc are ignored (generation counter).
 
 use strict;
 use warnings;
@@ -62,7 +62,7 @@ my %NOOP = (
 	media_dirs    => sub { [] },
 	fetch_cover   => sub { },
 	play          => sub { (undef, { error => 'no_player' }) },
-	auto_player   => sub { (undef, 'plejer nije izabran') },
+	auto_player   => sub { (undef, 'no player selected') },
 	released      => sub { },
 	eject         => sub { },
 	missing_tools => sub { () },
@@ -83,11 +83,11 @@ sub new {
 	my $self = bless { d => \%d, gen => 0, last_drive => undef, stopped => 0, rip_dirs => {} }, $class;
 	$self->_reset('empty');
 	my $h = $d{ripper}->history;
-	$self->{seen_rip} = @$h ? $h->[0]{id} : undef;    # stara istorija se ne javlja
+	$self->{seen_rip} = @$h ? $h->[0]{id} : undef;    # old history is not reported
 	return $self;
 }
 
-# ---------- pomocne ----------
+# ---------- helpers ----------
 
 sub _pref   { my ($self, $k) = @_; return $self->{d}{pref}->($k) }
 sub _device { my ($self) = @_; my $d = $self->_pref('device'); return defined $d && length $d ? $d : '/dev/cdrom' }
@@ -143,7 +143,7 @@ sub _cache_complete {
 	return 1;
 }
 
-# 'rip' | 'cache' | 'lookup' (cd-info) | 'process' (proces na drajvu jos umire) | 'none'
+# 'rip' | 'cache' | 'lookup' (cd-info) | 'process' (a process on the drive is still dying) | 'none'
 sub drive_busy {
 	my ($self) = @_;
 	return 'rip'    if $self->{d}{ripper}->busy;
@@ -153,10 +153,10 @@ sub drive_busy {
 	return 'none';
 }
 
-# Drajv je slobodan ili samo izvlaci pesme za Play: status i TOC smeju da se citaju.
+# The drive is free or only extracting tracks for Play: status and TOC may be read.
 sub _checkable { my ($self) = @_; return $self->drive_busy =~ /^(?:none|cache)\z/ ? 1 : 0 }
 
-# Disk nije vise u drajvu: pre gasenja kesa, da plejer stane a ne da predje na sledecu pesmu.
+# The disc is no longer in the drive: before stopping the cache, so the player stops and does not go on to the next track.
 sub _release {
 	my ($self) = @_;
 	my $id = $self->{discid};
@@ -172,31 +172,31 @@ sub _kill_lookup {
 	return;
 }
 
-# Prekida poslove na disku koji vise nije u drajvu. Kes: izvlacenje staje, a gotove pesme ostaju
-# (disk izbacen); clear_cache => 1 samo kad je u drajvu drugi disk (ili disk bez audio pesama).
+# Interrupts jobs on a disc that is no longer in the drive. Cache: extraction stops, and finished tracks stay
+# (disc ejected); clear_cache => 1 only when another disc is in the drive (or a disc without audio tracks).
 sub _drop_disc {
 	my ($self, %o) = @_;
 	$self->_kill_lookup;
 	delete @$self{qw(pending_autorip pending_autoplay)};
 	my $c = $self->{d}{cache};
-	# pesme koje su pukle jer je disk izvadjen nisu "neuspele": nastavak ih izvlaci kad se disk vrati
+	# tracks that failed because the disc was removed are not "failed": resuming extracts them when the disc comes back
 	eval { $c->stop; $c->forget_failed if $c->can('forget_failed'); $c->clear if $o{clear_cache}; 1 } or $self->_log(warn => "cache: $@");
 	my $r = $self->{d}{ripper};
 	if ($r->busy) { eval { $r->abort_all('ejected'); 1 } or $self->_log(warn => "rip: $@") }
 	return;
 }
 
-# ---------- disk ----------
+# ---------- disc ----------
 
 # on_load(offline => 0|1, force => 0|1) -> ($ok, $err, 'started')
-# TOC se trazi od pomocnog procesa; odgovor stize kasnije (_on_toc). Stanje odmah postaje 'reading'
-# (osim za load bez force/offline na disku koji je vec ucitan: on ostaje dok TOC ne pokaze isti disk).
+# The TOC is requested from the helper process; the answer arrives later (_on_toc). The state becomes 'reading' right away
+# (except for a load without force/offline on a disc that is already loaded: it stays until the TOC shows the same disc).
 sub on_load {
 	my ($self, %o) = @_;
 	return _err('stopped') if $self->{stopped};
 	return _err('eject_pending') if $self->{eject_pending};
-	# zauzet drajv: bez zahteva drajvu (pomocnik je pauziran); disk se proverava kad posao zavrsi.
-	# Izvlacenje za Play: obican load samo poredi TOC (isti disk: nista, drugi: zamena).
+	# busy drive: no requests to the drive (the helper is paused); the disc is checked when the job finishes.
+	# Extraction for Play: a plain load only compares the TOC (same disc: nothing, another: replacement).
 	my $busy = $self->drive_busy;
 	return _err('drive_busy', busy => $busy) if $busy ne 'none' && !($busy eq 'cache' && !$o{force} && !$o{offline});
 	my $req = ++$self->{toc_seq};
@@ -207,7 +207,7 @@ sub on_load {
 		$self->{errors} = [];
 		$self->_changed;
 	}
-	# Greska koja stigne odmah (zahtev puca, pomocnik ne radi) se vraca pozivaocu (CLI ok:0).
+	# An error that arrives right away (the request fails, the helper is not running) is returned to the caller (CLI ok:0).
 	my ($in_call, $sync_err) = (1, undef);
 	my $sent = eval {
 		$self->{d}{request_toc}->($self->_device, sub {
@@ -227,7 +227,7 @@ sub on_load {
 	return (1, undef, 'started');
 }
 
-# TOC (ili greska) od pomocnog procesa za zahtev $req; zastareo zahtev se ignorise.
+# TOC (or error) from the helper process for request $req; a stale request is ignored.
 sub _on_toc {
 	my ($self, $req, $opt, $toc, $err) = @_;
 	return if $self->{stopped} || !defined $self->{toc_pending} || $self->{toc_pending} != $req;
@@ -238,14 +238,14 @@ sub _on_toc {
 	$err = 'io' if !$toc && !defined $err;
 
 	if (!$toc) {
-		# odgovor bez informacije o disku: pomocnik ne radi / nije odgovorio, ili je drajv u medjuvremenu
-		# poceo posao (npr. Play dok se TOC cita), pa je TOC ioctl pukao zbog toga, ne zbog diska
+		# an answer without information about the disc: the helper is not running / did not answer, or the drive in the meantime
+		# started a job (for example Play while the TOC is being read), so the TOC ioctl failed because of that, not because of the disc
 		my $no_info = $err =~ /^(?:helper|drive_timeout)\z/ ? 1 : 0;
 		my $busy = $self->drive_busy;
 		if ($no_info || ($busy ne 'none' && !($busy eq 'cache' && $err eq 'no_disc'))) {
-			# sledeci DISC_OK (restartovan pomocnik, kraj posla) cita ponovo
+			# the next DISC_OK (restarted helper, end of a job) reads again
 			$self->{last_drive} = 0;
-			# ucitan disk ostaje kad obican load (bez force/offline) ne uspe
+			# a loaded disc stays when a plain load (without force/offline) fails
 			if (!$o{force} && !$o{offline} && $self->_ready) {
 				$self->_log(warn => "TOC not read ($err" . ($no_info ? '' : ", drive busy: $busy") . "); the disc stays loaded");
 				return;
@@ -264,7 +264,7 @@ sub _on_toc {
 	my @audio = Plugins::AudioCD::DiscId::audio_tracks($toc);
 	if (!@audio) {
 		$self->_release;
-		$self->_drop_disc(clear_cache => 1);    # drugi (neaudio) disk: kes izbacenog diska vise ne treba
+		$self->_drop_disc(clear_cache => 1);    # another (non-audio) disc: the cache of the ejected disc is no longer needed
 		$self->{gen}++;
 		$self->_reset('empty', { code => 'no_audio' });
 		$self->_changed;
@@ -275,15 +275,15 @@ sub _on_toc {
 	my $same = defined $self->{discid} && $self->{discid} eq $id;
 	return if $same && !$o{force} && !$o{offline} && $self->{status} =~ /^(?:reading|ready)\z/;
 
-	# stvarno ubacen disk (drajv je bio prazan / fioka otvorena, ili je disk zamenjen): onInsert = play.
-	# Prvo citanje posle starta LMS-a i ponovno citanje istog diska se ne racunaju.
+	# a disc actually inserted (the drive was empty / tray open, or the disc was replaced): onInsert = play.
+	# The first read after LMS start and reading the same disc again do not count.
 	my $inserted = delete $self->{seen_empty} || (defined $self->{discid} && !$same) ? 1 : 0;
-	if (defined $self->{discid} && !$same) {    # zamenjen disk
+	if (defined $self->{discid} && !$same) {    # replaced disc
 		$self->_release;
 		$self->_drop_disc(clear_cache => 1);
 	}
 	$self->{pending_autoplay} = $id if $inserted;
-	# kes izbacenog diska (State je prazan) se brise tek kad je u drajvu drugi disk
+	# the cache of the ejected disc (State is empty) is deleted only when another disc is in the drive
 	my $cid = $self->{d}{cache}->discid;
 	if (defined $cid && $cid ne $id) {
 		eval { $self->{d}{cache}->clear; 1 } or $self->_log(warn => "cache: $@");
@@ -322,7 +322,7 @@ sub _on_toc {
 	return;
 }
 
-# Rezultat Lookup-a (ili kesa). Genericki i offline rezultati se ne kesiraju; rucna izmena pobedjuje.
+# Lookup (or cache) result. Generic and offline results are not cached; a manual edit wins.
 sub on_lookup_done {
 	my ($self, $res, %o) = @_;
 	return if $self->{stopped};
@@ -337,7 +337,7 @@ sub on_lookup_done {
 		my $merged = eval { $mc->get($self->{discid}) };
 		$res = $merged if ref $merged eq 'HASH' && ref $merged->{disc} eq 'HASH';
 	}
-	$self->_kill_lookup;    # rezultat stigao: cd-info vise ne treba (pusta drajv)
+	$self->_kill_lookup;    # the result arrived: cd-info is no longer needed (releases the drive)
 	$self->_apply($res);
 	return;
 }
@@ -362,9 +362,9 @@ sub _apply {
 	return;
 }
 
-# Isti disk ponovo ubacen posle izbacivanja: nastavlja izvlacenje pesama koje fale (gotove se ne diraju).
-# Ne radi ako je drajv zauzet (npr. autoRip je upravo poceo) ili je kes kompletan. Neuspele pesme
-# (npr. los sektor) se ne ponavljaju na svaki _apply: samo na eksplicitan Play/ensure te pesme.
+# The same disc inserted again after an eject: resumes extracting the missing tracks (finished ones are not touched).
+# Does not run if the drive is busy (for example autoRip has just started) or the cache is complete. Failed tracks
+# (for example a bad sector) are not retried on every _apply: only on an explicit Play/ensure of that track.
 sub _resume_cache {
 	my ($self) = @_;
 	return if $self->{stopped} || $self->{eject_pending} || !$self->_ready;
@@ -399,10 +399,10 @@ sub _auto_rip {
 	return if $self->{eject_pending};
 	return unless ($self->_pref('onInsert') // '') eq 'rip';
 	my $id = $self->{discid};
-	# Isti disk posle restarta ili ponovnog ubacivanja se ne ripuje ponovo.
+	# The same disc after a restart or after being inserted again is not ripped again.
 	return if grep { defined $_->{discid} && $_->{discid} eq $id && ($_->{result} // '') =~ /^(?:ok|accurip_mismatch)\z/ }
 		@{ $self->{d}{ripper}->history };
-	if ($self->{d}{lookup_busy}->()) {    # cd-info jos pusta drajv: rip kad zavrsi (on_lookup_idle)
+	if ($self->{d}{lookup_busy}->()) {    # cd-info still holds the drive: rip when it finishes (on_lookup_idle)
 		$self->{pending_autorip} = $id;
 		return;
 	}
@@ -412,8 +412,8 @@ sub _auto_rip {
 	return;
 }
 
-# Disk upravo ubacen (pending_autoplay): pusta ga na izabranom plejeru, ako plejer ne svira.
-# Dok cd-info ili proces koji umire drze drajv ostaje odlozeno (on_lookup_idle, on_jobs_changed).
+# Disc just inserted (pending_autoplay): plays it on the chosen player, if the player is not playing.
+# While cd-info or a dying process holds the drive it stays postponed (on_lookup_idle, on_jobs_changed).
 sub _auto_play {
 	my ($self) = @_;
 	return if $self->{stopped} || $self->{eject_pending} || !$self->_ready;
@@ -436,7 +436,7 @@ sub _auto_play {
 	return;
 }
 
-# Plugin javlja da je cd-info zavrsio: odlozeni automatski rip ili pustanje.
+# The Plugin reports that cd-info has finished: the postponed automatic rip or playback.
 sub on_lookup_idle {
 	my ($self) = @_;
 	$self->_auto_play;
@@ -451,8 +451,8 @@ sub on_eject {
 	$self->_release;
 	$self->_drop_disc;
 	$self->{gen}++;
-	delete $self->{toc_pending};    # TOC koji jos putuje pripada izbacenom disku
-	$self->{last_drive} = 0;    # sledeci DISC_OK ponovo cita disk
+	delete $self->{toc_pending};    # a TOC still in flight belongs to the ejected disc
+	$self->{last_drive} = 0;    # the next DISC_OK reads the disc again
 	delete $self->{recheck};
 	$self->_reset('empty');
 	$self->_changed;
@@ -461,21 +461,21 @@ sub on_eject {
 
 sub eject_pending { return $_[0]{eject_pending} ? 1 : 0 }
 
-# Pomocni proces nastavlja polling posle pauze (posao na drajvu zavrsen): promena diska tokom pauze
-# nije javljena, pa se poslednji status zaboravlja. DISC_OK koji pomocnik ponovo posalje cita TOC
-# (obican load: isti disk ostaje kakav jeste, drugi disk se ucitava).
+# The helper process resumes polling after a pause (job on the drive finished): a disc change during the pause
+# was not reported, so the last status is forgotten. A DISC_OK that the helper sends again reads the TOC
+# (plain load: the same disc stays as it is, another disc is loaded).
 sub on_drive_resumed {
 	my ($self) = @_;
 	$self->{last_drive} = undef;
 	return;
 }
 
-# Komanda Eject: prekida poslove, pa izbacuje disk.
+# Eject command: interrupts jobs, then ejects the disc.
 sub eject {
 	my ($self) = @_;
 	my $was_busy = $self->drive_busy ne 'none' ? 1 : 0;
 	$self->on_eject;
-	# Dok odlozeni CDROMEJECT ne zavrsi, disk se ne vraca u stanje (polling, load, autoRip miruju).
+	# Until the postponed CDROMEJECT finishes, the disc does not come back into the state (polling, load, autoRip are idle).
 	my $token = ++$self->{eject_seq};
 	$self->{eject_pending} = $token;
 	my $done = sub {
@@ -490,7 +490,7 @@ sub eject {
 	return (1, undef);
 }
 
-# Status drajva od pomocnog procesa (asinhrono); izuzetak u zahtevu = odgovor bez informacije.
+# Drive status from the helper process (asynchronous); an exception in the request = an answer without information.
 sub _request_status {
 	my ($self, $cb) = @_;
 	my $sent = eval { $self->{d}{request_status}->($self->_device, $cb); 1 };
@@ -501,8 +501,8 @@ sub _request_status {
 	return;
 }
 
-# Kraj ili promena posla (Cache, Ripper, cd-info): odlozena provera eject_event-a radi i bez polling-a.
-# Najvise jedna provera u letu; odgovor ide kroz on_drive_status (koji ponovo proverava zauzet drajv).
+# End or change of a job (Cache, Ripper, cd-info): the postponed eject_event check runs even without polling.
+# At most one check in flight; the answer goes through on_drive_status (which checks the busy drive again).
 sub on_jobs_changed {
 	my ($self) = @_;
 	$self->_auto_play;
@@ -516,28 +516,28 @@ sub on_jobs_changed {
 	return;
 }
 
-# Status bez informacije o disku: pomocnik ne radi ili nije odgovorio na vreme.
+# Status without information about the disc: the helper is not running or did not answer in time.
 sub _no_info { my ($code, $err) = @_; return !defined $code && defined $err && $err =~ /^(?:helper|drive_timeout)\z/ ? 1 : 0 }
 
-# Drajv je pouzdano bez diska: sledeci procitan disk je stvarno ubacen. "Not ready" (zavrtanje) se ne racuna.
+# The drive is reliably without a disc: the next disc read was really inserted. "Not ready" (spinning up) does not count.
 sub _note_empty {
 	my ($self, $code) = @_;
 	$self->{seen_empty} = 1 if defined $code && ($code == CDS_NO_DISC || $code == CDS_TRAY_OPEN);
 	return;
 }
 
-# Ima li sta da se izbaci: ucitan disk ili TOC koji se jos cita.
+# Is there anything to eject: a loaded disc or a TOC still being read.
 sub _has_disc { my ($self) = @_; return defined $self->{discid} || defined $self->{toc_pending} }
 
-# Polling (dogadjaj pomocnog procesa, samo na promenu) ili odgovor na proveru: status drajva (CDS_*)
-# ili greska. Ne radi nista dok traje rip ili cd-info.
+# Polling (a helper process event, only on change) or the answer to a check: drive status (CDS_*)
+# or an error. Does nothing while a rip or cd-info runs.
 sub on_drive_status {
 	my ($self, $code, $err) = @_;
 	return if $self->{stopped} || $self->{eject_pending} || !$self->_checkable;
 	$self->_note_empty($code);
 	if ($self->drive_busy eq 'cache' && !_no_info($code, $err)) {
-		# Izvlacenje za Play: samo pouzdano prazan drajv prekida; "not ready" i greske su prolazne,
-		# ali posle njih DISC_OK ponovo poredi TOC (disk je mozda zamenjen).
+		# Extraction for Play: only a reliably empty drive interrupts; "not ready" and errors are transient,
+		# but after them DISC_OK compares the TOC again (the disc may have been replaced).
 		if (defined $code && ($code == CDS_NO_DISC || $code == CDS_TRAY_OPEN)) {
 			return $self->on_eject;
 		}
@@ -547,11 +547,11 @@ sub on_drive_status {
 		$self->on_load if $ok && $check;
 		return;
 	}
-	return if _no_info($code, $err);    # recheck ostaje: proverava se ponovo kad pomocnik proradi
+	return if _no_info($code, $err);    # recheck stays: it is checked again when the helper works again
 	my $ok   = defined $code && $code == CDS_DISC_OK ? 1 : 0;
 	my $prev = $self->{last_drive};
 	$self->{last_drive} = $ok;
-	if (delete $self->{recheck}) {    # odlozen eject_event: posao je zavrsen, sada se proverava
+	if (delete $self->{recheck}) {    # postponed eject_event: the job has finished, now it is checked
 		return $self->on_load if $ok;
 		return $self->on_eject if $self->_has_disc;
 	}
@@ -572,10 +572,10 @@ sub on_drive_status {
 	return;
 }
 
-# udev: disk izvadjen. Bez posla se pita pomocni proces za status (asinhrono -> 'checking', a
-# 'ignored'/'ejected' samo ako odgovor stigne odmah); tokom posla nema zahteva drajvu: rip sa
-# eject_after (cyanrip -Q sam otvara fioku) se ne prekida, a inace se provera odlaze do kraja posla
-# (disk izvadjen usred posla obara cd-paranoia/cyanrip, pa posao ionako zavrsava).
+# udev: disc removed. Without a job the helper process is asked for the status (asynchronous -> 'checking', and
+# 'ignored'/'ejected' only if the answer arrives right away); during a job there are no requests to the drive: a rip with
+# eject_after (cyanrip -Q opens the tray itself) is not interrupted, and otherwise the check is postponed to the end of the job
+# (a disc removed in the middle of a job brings down cd-paranoia/cyanrip, so the job ends anyway).
 sub on_eject_event {
 	my ($self) = @_;
 	return _err('stopped') if $self->{stopped};
@@ -583,7 +583,7 @@ sub on_eject_event {
 	if ($busy ne 'none' && $busy ne 'cache') {
 		my $cur = $busy eq 'rip' ? $self->{d}{ripper}->status->{current} : undef;
 		if ($cur && $cur->{eject_after}) {
-			$self->{last_drive} = 1;    # posle ripa polling vidi otvorenu fioku
+			$self->{last_drive} = 1;    # after the rip polling sees the open tray
 			return (1, undef, 'eject_after');
 		}
 		$self->{recheck} = 1;
@@ -594,18 +594,18 @@ sub on_eject_event {
 		my ($code, $err) = @_;
 		return if $self->{stopped};
 		if ($self->{eject_pending} || !$self->_checkable || _no_info($code, $err)) {
-			$self->{recheck} = 1;    # posao je poceo (ili nema odgovora): proverava se kad se drajv oslobodi
+			$self->{recheck} = 1;    # the job has started (or there is no answer): checked when the drive is free
 			$what = 'deferred';
 			return;
 		}
 		my $caching = $self->drive_busy eq 'cache';
 		if (defined $code && $code == CDS_DISC_OK) {
 			$what = 'ignored';
-			$self->on_load if $caching;    # neaudio ili drugi disk dok se izvlaci: poredi TOC
+			$self->on_load if $caching;    # non-audio or another disc while extracting: compare the TOC
 			return;
 		}
 		if ($caching && !(defined $code && ($code == CDS_NO_DISC || $code == CDS_TRAY_OPEN))) {
-			$self->{last_drive} = 0;    # prolazno stanje: sledeci DISC_OK poredi TOC
+			$self->{last_drive} = 0;    # transient state: the next DISC_OK compares the TOC
 			$what = 'ignored';
 			return;
 		}
@@ -616,7 +616,7 @@ sub on_eject_event {
 	return (1, undef, $what);
 }
 
-# ---------- metapodaci ----------
+# ---------- metadata ----------
 
 sub select_release {
 	my ($self, $i) = @_;
@@ -637,7 +637,7 @@ sub select_release {
 			discid => $self->{discid}, cddbid => $self->{cddbid}, candidates => $c, selected => $i + 0,
 			fuzzy => $self->{fuzzy}, disc => $cand->{disc}, cover_urls => $self->{cover_urls},
 		});
-		$self->{d}{metacache}->delete_manual($self->{discid});    # izbor izdanja je noviji od rucne izmene
+		$self->{d}{metacache}->delete_manual($self->{discid});    # the release choice is newer than the manual edit
 		1;
 	} or $self->_log(warn => "MetaCache: $@");
 	$self->_fetch_cover;
@@ -645,7 +645,7 @@ sub select_release {
 	return (1, undef);
 }
 
-# edit({ artist, album, year, tracks => [ { n, title, artist } ] }): rucna izmena, cuva se u MetaCache.
+# edit({ artist, album, year, tracks => [ { n, title, artist } ] }): manual edit, saved in the MetaCache.
 sub edit {
 	my ($self, $in) = @_;
 	return _err('no_disc') unless $self->_ready;
@@ -685,18 +685,18 @@ sub disc_info {
 	return ref $r eq 'HASH' && ref $r->{disc} eq 'HASH' ? $r->{disc} : undef;
 }
 
-# ---------- poslovi ----------
+# ---------- jobs ----------
 
-# cd-info jos drzi drajv: ubij ga i odbij zahtev (drajv nikad ne citaju dva procesa); ponovi za trenutak.
+# cd-info still holds the drive: kill it and refuse the request (two processes never read the drive); retry in a moment.
 sub _lookup_busy_err {
 	my ($self) = @_;
 	$self->_kill_lookup;
 	return _err('drive_busy', busy => 'lookup');
 }
 
-# Pokrece kes od pesme $n (disk je ready, pesma postoji). Pravila zauzetog drajva su ista za Play
-# i za audiocd:// pesmu koja se pusta bez Play-a: rip ili proces koji jos umire -> drive_busy,
-# cd-info se ubija pa drive_busy (ponovi za trenutak); isti disk nastavlja postojeci kes.
+# Starts the cache from track $n (the disc is ready, the track exists). The busy-drive rules are the same for Play
+# and for an audiocd:// track played without Play: a rip or a process still dying -> drive_busy,
+# cd-info is killed, then drive_busy (retry in a moment); the same disc continues the existing cache.
 sub _start_cache {
 	my ($self, $n, %opt) = @_;
 	return (1, undef) if $self->_cache_complete;
@@ -707,7 +707,7 @@ sub _start_cache {
 	return _err('missing_tools', tools => \@miss) if @miss;
 	my $c = $self->{d}{cache};
 	unless ($c->start($self->{disc}, $self->{toc}, $n + 0, $opt{resume} ? (resume => 1) : ())) {
-		my $e = $c->can('last_error') ? $c->last_error : undef;    # npr. { error => 'cache_no_space', needed }
+		my $e = $c->can('last_error') ? $c->last_error : undef;    # for example { error => 'cache_no_space', needed }
 		return (undef, { %$e }) if ref $e eq 'HASH' && defined $e->{error};
 		return _err('cache_failed');
 	}
@@ -729,16 +729,16 @@ sub request_play {
 	return $ok ? (1, undef) : (undef, $err || { error => 'play_failed' });
 }
 
-# request_cache($discid, $n): audiocd:// pesma pustena mimo request_play (lista vracena posle
-# restarta LMS-a, Add / Play next, ponovo ubacen disk) -> kes se pokrece, lista plejera se ne dira.
-# Greske: wrong_disc (u drajvu nije taj disk: odmah fail), not_ready (disk se jos cita),
+# request_cache($discid, $n): an audiocd:// track played outside request_play (list restored after
+# an LMS restart, Add / Play next, disc inserted again) -> the cache starts, the player list is not touched.
+# Errors: wrong_disc (that disc is not in the drive: fail right away), not_ready (the disc is still being read),
 # bad_track, drive_busy (busy => rip|process|lookup), missing_tools, cache_no_space, cache_failed.
 sub request_cache {
 	my ($self, $discid, $n) = @_;
 	return _err('stopped') if $self->{stopped};
 	unless (defined $discid && defined $self->{discid} && $discid eq $self->{discid}) {
-		# disk se (ponovo) cita: jos se ne zna koji je (TOC u toku) -> not_ready, Waiter ponavlja;
-		# wrong_disc samo kad je drajv prazan ili je poznato da je u njemu drugi disk
+		# the disc is being read (again): it is not yet known which one it is (TOC in progress) -> not_ready, the Waiter retries;
+		# wrong_disc only when the drive is empty or another disc is known to be in it
 		return _err('not_ready') if defined $self->{toc_pending} || ($self->{status} eq 'reading' && !defined $self->{discid});
 		return _err('wrong_disc');
 	}
@@ -749,11 +749,11 @@ sub request_cache {
 	return ($ok, $err);
 }
 
-# request_rip(profile, dir, eject[, stop_cache => 1]) -> ($job_id, undef) | (undef, $err). FLAC nivo se ne prosledjuje (Ruling 15).
-# Drajv izvlaci pesme za slusanje (kes nije ceo): bez stop_cache -> drive_busy (busy => 'cache').
-# Sa stop_cache (stranica: "prvo zaustavi slusanje CD-a") izvlacenje se prekida tek posle svih ostalih
-# provera (gotove pesme ostaju), a dok prekinuti cd-paranoia jos umire -> drive_busy (busy => 'process');
-# stranica tada ponavlja zahtev za trenutak.
+# request_rip(profile, dir, eject[, stop_cache => 1]) -> ($job_id, undef) | (undef, $err). The FLAC level is not passed on (Ruling 15).
+# The drive is extracting tracks for listening (the cache is not complete): without stop_cache -> drive_busy (busy => 'cache').
+# With stop_cache (page: "first stop listening to the CD") extraction is interrupted only after all other
+# checks (finished tracks stay), and while the interrupted cd-paranoia is still dying -> drive_busy (busy => 'process');
+# the page then repeats the request in a moment.
 sub request_rip {
 	my ($self, %a) = @_;
 	return _err('no_disc') unless $self->_ready;
@@ -769,7 +769,7 @@ sub request_rip {
 	my $dir = defined $a{dir} && length $a{dir} ? $a{dir} : $def;
 	return _err('bad_args', field => 'dir') unless defined $dir && $dir =~ m{^/} && $dir !~ m{(?:^|/)\.\.(?:/|\z)};
 	if (defined $a{dir} && length $a{dir}) {
-		# folder iz zahteva: samo ispod foldera za rip-ove ili LMS muzickog foldera (pravilo iz Library)
+		# folder from the request: only under the rips folder or an LMS music folder (rule from Library)
 		my $media = eval { $self->{d}{media_dirs}->() };
 		my @roots = grep { defined && length } $def, @{ ref $media eq 'ARRAY' ? $media : [] };
 		my ($clean, $lerr) = Plugins::AudioCD::Library::library_dir($dir, undef, \@roots);
@@ -781,7 +781,7 @@ sub request_rip {
 	my ($offset, $offset_src) = Plugins::AudioCD::DriveOffset::offset_for($self->_pref('driveOffset'), $self->_pref('driveOffsetAuto'));
 	$self->_log(info => "rip: drive offset $offset ($offset_src)") if defined $offset;
 
-	if ($caching) {    # stop_cache: tek sada, kad je zahtev inace ispravan
+	if ($caching) {    # stop_cache: only now, when the request is otherwise valid
 		eval { $self->{d}{cache}->stop; 1 } or $self->_log(warn => "cache: $@");
 		$self->_changed;
 	}
@@ -804,7 +804,7 @@ sub request_rip {
 	return ($id, undef);
 }
 
-# Ripper javlja promenu: novi zavrseni unosi istorije -> obavestenje (osim otkazanih).
+# The Ripper reports a change: new finished history entries -> notification (except cancelled ones).
 sub on_rip_change {
 	my ($self) = @_;
 	my $h = $self->{d}{ripper}->history;
@@ -824,15 +824,15 @@ sub on_rip_change {
 	return;
 }
 
-# Pocetak gasenja (Plugin ga zove pre DriveClient::stop): odgovori i dogadjaji koji stignu posle
-# (npr. 'helper' greske zahteva u toku) se ignorisu, pa nema prolaznog 'error' stanja.
+# Start of shutdown (the Plugin calls it before DriveClient::stop): answers and events that arrive after it
+# (for example 'helper' errors of requests in progress) are ignored, so there is no transient 'error' state.
 sub begin_shutdown {
 	my ($self) = @_;
 	$self->{stopped} = 1;
 	return;
 }
 
-# Gasenje plugina: ubij procese, obrisi kes i ostatke rip-ova; zakasneli callback-ovi nemaju efekta.
+# Plugin shutdown: kill processes, delete the cache and rip leftovers; late callbacks have no effect.
 sub shutdown {
 	my ($self) = @_;
 	$self->{stopped} = 1;

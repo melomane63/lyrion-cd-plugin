@@ -1,24 +1,24 @@
-/* AudioCD: stranica plugina. Vanilla JS, bez biblioteka.
- * Podaci i komande idu preko /jsonrpc.js (["audiocd", ...]); svi tekstovi stizu iz strings.txt
- * (JSON u index.html, element #audiocd-data). Sav tekst iz spoljnih izvora ide kroz textContent. */
+/* AudioCD: plugin page. Vanilla JS, no libraries.
+ * Data and commands go over /jsonrpc.js (["audiocd", ...]); all texts come from strings.txt
+ * (JSON in index.html, element #audiocd-data). All text from external sources goes through textContent. */
 (function () {
   'use strict';
 
   var DATA = JSON.parse(document.getElementById('audiocd-data').textContent);
   var S = DATA.strings || {};
   var CFG = DATA.config || {};
-  var POLL_BUSY = 2000;   // ms, dok traje posao
-  var POLL_IDLE = 10000;  // ms, inace
-  var POLL_PLAYING = 5000;    // ms, dok izabrani plejer svira CD (Pause/Stop prate i promene sa drugih kontrolera)
+  var POLL_BUSY = 2000;   // ms, while a job runs
+  var POLL_IDLE = 10000;  // ms, otherwise
+  var POLL_PLAYING = 5000;    // ms, while the chosen player plays the CD (Pause/Stop follow changes from other controllers too)
   var FAST_AFTER_CMD = 15000;
   var PLAYER_KEY = 'audiocd.player';
-  var RIP_RETRY = 1000, RIP_TRIES = 8;    // rip posle prekida izvlacenja: cd-paranoia jos umire (drive_busy process)
+  var RIP_RETRY = 1000, RIP_TRIES = 8;    // rip after interrupting extraction: cd-paranoia is still dying (drive_busy process)
 
-  // playback: null ili { pid, mode: 'play'|'pause', discid, n } kad izabrani plejer svira/pauzira audiocd:// pesmu
+  // playback: null or { pid, mode: 'play'|'pause', discid, n } when the chosen player plays/pauses an audiocd:// track
   var state = { snap: null, hist: [], players: [], playback: null, fastUntil: 0, pending: false, offline: false, timer: null };
   var last = {};
 
-  // ---------- pomocne ----------
+  // ---------- helpers ----------
 
   function $(id) { return document.getElementById(id); }
 
@@ -37,7 +37,7 @@
 
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
 
-  // Prikazuje se samo kad se vrednost promenila (da forme i fokus ostanu netaknuti).
+  // Rendered only when the value has changed (so forms and focus stay untouched).
   function changed(key, value) {
     var j = JSON.stringify(value);
     if (last[key] === j) return false;
@@ -62,7 +62,7 @@
   }
 
   function store(key, value) {
-    try { if (value === undefined) return window.localStorage.getItem(key); window.localStorage.setItem(key, value); } catch (e) { /* privatni mod */ }
+    try { if (value === undefined) return window.localStorage.getItem(key); window.localStorage.setItem(key, value); } catch (e) { /* private mode */ }
     return null;
   }
 
@@ -71,28 +71,28 @@
   var FIXED_PLAYER = (function () {
     var v = '';
     try { v = new URLSearchParams(window.location.search).get('player') || ''; } catch (e) { return ''; }
-    // MAC ili bezbedan LMS id; sve drugo se ignorise (prikazuje se izbor plejera)
+    // MAC or a safe LMS id; everything else is ignored (the player choice is shown)
     return /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(v) || /^[\w.:-]{1,64}$/.test(v) ? v : '';
   })();
 
-  // Roditeljski dokument (isti origin) ili null kad nismo u iframe-u ili nemamo pristup.
+  // Parent document (same origin) or null when we are not in an iframe or have no access.
   function parentDoc() {
     try {
       if (window.parent && window.parent !== window && window.parent.document) return window.parent.document;
-    } catch (e) { /* drugi origin */ }
+    } catch (e) { /* another origin */ }
     return null;
   }
 
-  // Vrednost promenljive iz Materiala: najpre iz roditelja (tamo je izracunata), pa iz nase stranice.
+  // Value of a Material variable: first from the parent (computed there), then from our page.
   function materialVar(pdoc, name) {
     var v = '';
-    try { v = window.parent.getComputedStyle(pdoc.documentElement).getPropertyValue(name).trim(); } catch (e) { /* ignorisi */ }
+    try { v = window.parent.getComputedStyle(pdoc.documentElement).getPropertyValue(name).trim(); } catch (e) { /* ignore */ }
     if (v && !/^var\(/.test(v)) return v;
-    try { v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); } catch (e) { /* ignorisi */ }
+    try { v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); } catch (e) { /* ignore */ }
     return /^var\(/.test(v) ? '' : v;
   }
 
-  // CSS boja (#rgb, #rrggbb, rgb(), rgba()) -> [r, g, b, a] ili null. Bez DOM-a.
+  // CSS color (#rgb, #rrggbb, rgb(), rgba()) -> [r, g, b, a] or null. No DOM.
   function parseColor(v) {
     if (!v) return null;
     v = String(v).trim();
@@ -111,8 +111,8 @@
   function luma(c) { return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255; }
   function cssColor(c) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + c[3] + ')'; }
 
-  // Cista odluka o temi iz Material-ovih promenljivih (objekat naziv -> tekst); bez DOM-a, pa se moze probati odvojeno.
-  // Tamna tema = pozadina tamna; tekst je --light-text-color (tamna) ili --dark-text-color (svetla).
+  // Pure theme decision from Material's variables (object name -> text); no DOM, so it can be tried separately.
+  // Dark theme = dark background; the text is --light-text-color (dark) or --dark-text-color (light).
   function materialTheme(v) {
     var bg = parseColor(v['--background-color']) || parseColor(v['--std-background-color']);
     if (!bg) return null;
@@ -137,7 +137,7 @@
     return out;
   }
 
-  // Serif / Times u roditelju znaci da font nije pravi; tada Roboto pa sans-serif.
+  // Serif / Times in the parent means the font is not the real one; then Roboto, then sans-serif.
   function materialFont(family) {
     var f = String(family || '').trim();
     if (!f || /^["']?(times|serif)/i.test(f) || /^["']?times new roman/i.test(f)) {
@@ -146,7 +146,7 @@
     return f;
   }
 
-  // Kad je stranica u Material-ovom iframe-u: boje, font i velicina slova iz Materiala, uze margine.
+  // When the page is in Material's iframe: colors, font and font size from Material, narrower margins.
   function adoptMaterial() {
     var pdoc = parentDoc();
     if (!pdoc || !(pdoc.getElementById('iframe-page') || pdoc.querySelector('.v-application') || materialVar(pdoc, '--background-color'))) return;
@@ -158,14 +158,14 @@
     var raw = {};
     names.forEach(function (n) { raw[n] = materialVar(pdoc, n); });
     var th = materialTheme(raw);
-    if (!th) return;    // nema Material boja: ostaje izgled po prefers-color-scheme
+    if (!th) return;    // no Material colors: the look stays per prefers-color-scheme
 
-    root.setAttribute('data-theme', th.dark ? 'dark' : 'light');    // odluka iz Materiala, ne iz OS-a
+    root.setAttribute('data-theme', th.dark ? 'dark' : 'light');    // decision from Material, not from the OS
     root.style.colorScheme = th.dark ? 'dark' : 'light';
     Object.keys(th.vars).forEach(function (k) { root.style.setProperty(k, th.vars[k]); });
 
     var family = '';
-    try { family = window.parent.getComputedStyle(pdoc.body).fontFamily; } catch (e) { /* ignorisi */ }
+    try { family = window.parent.getComputedStyle(pdoc.body).fontFamily; } catch (e) { /* ignore */ }
     root.style.setProperty('--font', materialFont(family));
     var fs = materialVar(pdoc, '--std-font-size');
     if (/^[0-9.]+px$/.test(fs)) root.style.setProperty('--font-size', fs);
@@ -188,7 +188,7 @@
     return rpc('', ['audiocd', name].concat(Array.prototype.slice.call(arguments, 1)));
   }
 
-  // Greska iz odgovora ({error, ...}) ili koda -> tekst na jeziku servera.
+  // Error from the answer ({error, ...}) or a code -> text in the server language.
   function errText(err) {
     var code = typeof err === 'string' ? err : (err && err.error) || 'failed';
     var key = 'ERR_' + String(code).toUpperCase();
@@ -214,11 +214,11 @@
     if (kind !== 'err') msgTimer = setTimeout(function () { m.hidden = true; }, 8000);
   }
 
-  // Komanda sa porukom o ishodu; obnavlja stanje.
-  function run(start, okText) {    // start: funkcija koja salje zahtev (poziva se tek posle provere pending)
+  // Command with a message about the outcome; refreshes the state.
+  function run(start, okText) {    // start: function that sends the request (called only after the pending check)
     if (state.pending) return Promise.resolve();
     state.pending = true;
-    last.releases = null;    // izbor izdanja se vraca na stanje servera ako komanda ne uspe
+    last.releases = null;    // the release choice goes back to the server state if the command fails
     setButtons();
     return start().then(function (res) {
       if (res && res.error) say(errText(res), 'err');
@@ -233,17 +233,17 @@
     });
   }
 
-  // ---------- plejeri ----------
+  // ---------- players ----------
 
   function loadPlayers() {
     return rpc('', ['players', 0, 99]).then(function (r) {
       var list = (r.players_loop || []).filter(function (p) { return p.connected == null || Number(p.connected) !== 0; });
       state.players = list.map(function (p) { return { id: p.playerid, name: p.name || p.playerid }; });
       renderPlayers();
-    }).catch(function () { /* plejeri su dodatak; stranica radi i bez njih */ });
+    }).catch(function () { /* players are an extra; the page works without them too */ });
   }
 
-  // Cist parser odgovora ["status", "-", 1, "tags:u"]: svira li plejer pesmu sa CD-a (audiocd://<discid>/<n>).
+  // Pure parser of the answer to ["status", "-", 1, "tags:u"]: is the player playing a track from the CD (audiocd://<discid>/<n>).
   function cdPlayback(pid, r) {
     var mode = r && r.mode;
     if (mode !== 'play' && mode !== 'pause') return null;
@@ -254,7 +254,7 @@
       time: Number(r.time) || 0, duration: Number(r.duration) || 0, waiting: !!Number(r.waitingToPlay), at: Date.now() } : null;
   }
 
-  // Stanje izabranog plejera; greska ili bez plejera -> nema kontrola (stranica radi i bez toga).
+  // State of the chosen player; error or no player -> no controls (the page works without them too).
   function loadPlayback() {
     var pid = $('player').value;
     if (!pid) { state.playback = null; return Promise.resolve(); }
@@ -267,7 +267,7 @@
     var sel = $('player');
     var cur = sel.value || store(PLAYER_KEY);
     var list = state.players;
-    if (FIXED_PLAYER) {    // otvoreno iz Materiala (?player=): taj plejer, bez izbora
+    if (FIXED_PLAYER) {    // opened from Material (?player=): that player, no choice
       var known = list.filter(function (p) { return p.id === FIXED_PLAYER; })[0];
       list = [{ id: FIXED_PLAYER, name: known ? known.name : FIXED_PLAYER }];
       cur = FIXED_PLAYER;
@@ -288,7 +288,7 @@
     setButtons();
   }
 
-  // ---------- prikaz ----------
+  // ---------- display ----------
 
   function sourceLabel(src) {
     var k = 'UI_SOURCE_' + String(src || '').toUpperCase();
@@ -366,7 +366,7 @@
       img.src = want;
     }
 
-    // priblizno poklapanje: vidljiva napomena i izbor izdanja
+    // approximate match: a visible note and the release choice
     var fuzzy = !!(ready && snap.fuzzy);
     $('fuzzy-hint').hidden = !fuzzy;
     if (fuzzy) $('fuzzy-hint').textContent = t('UI_FUZZY_HINT');
@@ -387,20 +387,20 @@
     setButtons();
   }
 
-  // Pesma koja svira, ako je sa diska u drajvu (za naslov i oznaku u listi pesama).
+  // Track that is playing, if it is from the disc in the drive (for the title and the mark in the track list).
   function playingTrack() {
     var pb = state.playback, snap = state.snap;
     if (!pb || !snap || pb.discid !== snap.discid) return null;
     return discTracks(snap).filter(function (tr) { return Number(tr.n) === pb.n; })[0] || { n: pb.n };
   }
 
-  // Dugme sa ikonom: tekst je samo u title i aria-label.
+  // Button with an icon: the text is only in title and aria-label.
   function iconText(id, key) {
     $(id).title = t(key);
     $(id).setAttribute('aria-label', t(key));
   }
 
-  // Jedno dugme Play/Pauza/Nastavi; ostala su ukljucena dok izabrani plejer svira ili pauzira CD.
+  // One Play/Pause/Resume button; the others are enabled while the chosen player plays or pauses the CD.
   function renderPlayback() {
     var pb = state.playback;
     var tr = playingTrack();
@@ -437,9 +437,9 @@
     for (var i = 0; i < plays.length; i++) plays[i].disabled = busy || !ready || !$('player').value;
   }
 
-  // ---------- displej ----------
+  // ---------- display ----------
 
-  // Segmenti cifre: gore, desno gore, desno dole, dole, levo dole, levo gore, sredina.
+  // Digit segments: top, top right, bottom right, bottom, bottom left, top left, middle.
   var SEGS = { '0': '1111110', '1': '0110000', '2': '1101101', '3': '1111001', '4': '0110011', '5': '1011011',
     '6': '1011111', '7': '1110000', '8': '1111111', '9': '1111011', '-': '0000001', ' ': '0000000' };
 
@@ -459,10 +459,10 @@
   function clock(sec) { sec = Math.max(0, Math.floor(sec)); return two(Math.floor(sec / 60)) + ':' + two(sec % 60); }
 
   var DISP_KEY = 'audiocd.display';
-  var dispMode = Number(store(DISP_KEY)) || 0;    // 0 proteklo, 1 preostalo pesme, 2 preostalo diska
+  var dispMode = Number(store(DISP_KEY)) || 0;    // 0 elapsed, 1 track remaining, 2 disc remaining
   var endPoll = 0;
 
-  // Polozaj u pesmi: poslednji status plejera + proteklo vreme (izmedju dva upita tece lokalno).
+  // Position in the track: last player status + elapsed time (between two requests it runs locally).
   function position(pb) {
     var sec = pb.time + (pb.mode === 'play' && !pb.waiting ? (Date.now() - pb.at) / 1000 : 0);
     return pb.duration ? Math.min(sec, pb.duration) : sec;
@@ -483,7 +483,7 @@
       total = clock(sum(0) - sum(pb.n - 1) + Math.floor(pos)) + ' / ' + clock(sum(0));
       time = dispMode === 0 ? clock(pos) : '-' + clock(dispMode === 1 ? left : left + sum(pb.n));
       label = t(['UI_DISP_ELAPSED', 'UI_DISP_REMAIN', 'UI_DISP_TOTAL_REMAIN'][dispMode]);
-      // kraj pesme: odmah pitaj plejer sta svira, ne cekaj redovan upit
+      // end of the track: ask the player right away what is playing, do not wait for the regular request
       if (pb.mode === 'play' && pb.duration && pos >= pb.duration && Date.now() - endPoll > 1500) {
         endPoll = Date.now();
         loadPlayback().then(render);
@@ -512,13 +512,13 @@
     view.c.forEach(function (n) { cal.appendChild(el('span', n === view.n ? 'now' : n < view.n ? 'past' : null, String(n))); });
   }
 
-  // ---------- talasni oblik pesme (audiocd wave; racuna se posle izvlacenja pesme u kes) ----------
+  // ---------- track waveform (audiocd wave; computed after the track is extracted into the cache) ----------
 
   var wave = { key: '', data: null, asked: 0, pending: false };
 
   function waveKey(pb) { return pb ? pb.discid + '/' + pb.n : ''; }
 
-  // Pita server za talas: kad se promeni pesma, i kad status kesa kaze da je izracunat.
+  // Asks the server for the waveform: when the track changes, and when the cache status says it is computed.
   function loadWave() {
     var pb = playingTrack() ? state.playback : null;
     var key = waveKey(pb);
@@ -526,7 +526,7 @@
     if (!pb || wave.data || wave.pending) return;
     var cache = state.snap && state.snap.cache && state.snap.cache.discid === pb.discid ? state.snap.cache : {};
     var ready = (cache.waves || []).map(Number).indexOf(pb.n) >= 0;
-    if (!ready && wave.asked) return;    // prvi upit vec je stavio pesmu na pocetak reda
+    if (!ready && wave.asked) return;    // the first request already put the track at the front of the queue
     wave.pending = true;
     wave.asked++;
     rpc('', ['audiocd', 'wave', 'discid:' + pb.discid, 'track:' + pb.n]).then(function (r) {
@@ -534,7 +534,7 @@
     }).catch(function () { }).then(function () { if (wave.key === key) wave.pending = false; renderWave(); });
   }
 
-  // Tanke uspravne crte, simetricno oko sredine; visina po RMS-u (najglasniji deo pesme = puna visina).
+  // Thin vertical lines, symmetric around the middle; height by RMS (the loudest part of the track = full height).
   function renderWave() {
     var c = $('wave');
     var pb = playingTrack() ? state.playback : null;
@@ -697,14 +697,14 @@
       var badge = el('span', 'badge ' + (RESULT_CLASS[e.result] || ''), S[rk] != null ? t(rk) : String(e.result || ''));
       line.appendChild(badge);
       if (e.profile) line.appendChild(document.createTextNode(' | ' + e.profile));
-      // trajanje ripa: od pocetka prvog pokusaja do upisa u istoriju (stari unosi nemaju 'started')
+      // rip duration: from the start of the first attempt to the history write (old entries have no 'started')
       var secs = Number(e.time) - Number(e.started);
       if (e.started && e.time && secs >= 0) line.appendChild(document.createTextNode(' | ' + t('UI_DURATION', [mmss(secs)])));
       main.appendChild(line);
 
       var ar = accuripText(e.accurip);
       if (ar) main.appendChild(el('div', 'muted', ar));
-      // napomene iz istorije: 'check_offset' (sve pesme AccurateRip mismatch), 'no_speed', ... (zarezom)
+      // notes from the history: 'check_offset' (all tracks AccurateRip mismatch), 'no_speed', ... (comma separated)
       String(e.note || '').split(',').forEach(function (n) {
         if (!n) return;
         var nk = 'UI_NOTE_' + n.toUpperCase();
@@ -751,7 +751,7 @@
     renderHistory();
   }
 
-  // ---------- osvezavanje ----------
+  // ---------- refresh ----------
 
   function isBusy() {
     var s = state.snap;
@@ -781,7 +781,7 @@
     }).then(schedule);
   }
 
-  // ---------- komande ----------
+  // ---------- commands ----------
 
   function play(n) {
     var pid = $('player').value;
@@ -794,15 +794,15 @@
     });
   }
 
-  // Pause/Nastavi/Stop: obicne LMS komande plejera koji svira CD (["pause", 1|0], ["stop"]).
+  // Pause/Resume/Stop: plain LMS commands of the player playing the CD (["pause", 1|0], ["stop"]).
   function transport(params) {
     var pb = state.playback;
     if (!pb) return;
     run(function () { return rpc(pb.pid, params); });
   }
 
-  // Play/Pauza: prvo svez status plejera (pauza sa drugog kontrolera), da Play ne krene disk iz pocetka
-  // dok je pauziran, a zastarelo dugme ne uradi suprotno od onoga sto na njemu pise.
+  // Play/Pause: first a fresh player status (pause from another controller), so Play does not start the disc from the beginning
+  // while it is paused, and a stale button does not do the opposite of what it says.
   function playPause() {
     var shown = state.playback ? state.playback.mode : 'stop';
     var pid = $('player').value;
@@ -816,9 +816,9 @@
     });
   }
 
-  // Izbor odredista (glavni folder -> izvodjac -> ime foldera albuma), pa premestanje.
+  // Choosing the destination (main folder -> artist -> album folder name), then the move.
   function moveToLibrary(e) {
-    var base = String(e.path || '').replace(/\/+$/, '').replace(/^.*\//, '').replace(/ \(\d+\)$/, '');    // bez " (2)" ponovljenog ripa
+    var base = String(e.path || '').replace(/\/+$/, '').replace(/^.*\//, '').replace(/ \(\d+\)$/, '');    // without the " (2)" of a repeated rip
     window.FolderPicker.open({
       prefix: 'audiocd', t: t, artist: e.artist || '', name: base, start: CFG.libraryDir || '',
       rpc: function (args) { return rpc('', args); },
@@ -828,7 +828,7 @@
     });
   }
 
-  // Brise samo spisak (albumi ostaju na disku); unos koji se upravo premesta u biblioteku ostaje.
+  // Clears only the list (albums stay on disk); an entry that is being moved to the library right now stays.
   function clearHistory() {
     if (!window.confirm(t('UI_HISTORY_CLEAR_CONFIRM'))) return;
     run(function () { return cmd('history_clear'); }, t('UI_HISTORY_CLEARED'));
@@ -855,7 +855,7 @@
     $('rip-dir-hint').textContent = t('UI_RIP_FOLDER_HINT', [CFG.ripsDir || '']);
     $('rip-profile').value = CFG.profile || 'balanced';
     $('rip-eject').checked = !!CFG.ejectAfterRip;
-    // CD svira na izabranom plejeru ili drajv izvlaci pesme za slusanje: ponudi da se to prvo zaustavi
+    // The CD plays on the chosen player or the drive is extracting tracks for listening: offer to stop that first
     var s = state.snap || {};
     var playing = !!state.playback || s.drive_busy === 'cache';
     $('rip-stop-box').hidden = !playing;
@@ -865,8 +865,8 @@
 
   function later(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
 
-  // Rip; sa stop_cache server prekida izvlacenje za slusanje, a dok cd-paranoia jos umire
-  // vraca drive_busy (busy: process) -> ponovi za trenutak.
+  // Rip; with stop_cache the server interrupts extraction for listening, and while cd-paranoia is still dying
+  // it returns drive_busy (busy: process) -> retry in a moment.
   function startRip(params, tries) {
     return cmd.apply(null, ['rip'].concat(params)).then(function (res) {
       if (res && res.error === 'drive_busy' && res.busy === 'process' && tries > 1) {
@@ -886,7 +886,7 @@
     if (stop) params.push('stop_cache:1');
     closeDialog($('dlg-rip'));
     run(function () {
-      var first = pb ? rpc(pb.pid, ['stop']).catch(function () { /* rip ide i ako stop ne uspe */ }) : Promise.resolve();
+      var first = pb ? rpc(pb.pid, ['stop']).catch(function () { /* the rip goes ahead even if stop fails */ }) : Promise.resolve();
       return first.then(function () { return startRip(params, RIP_TRIES); });
     }, t('UI_RIP_STARTED'));
   }
@@ -936,7 +936,7 @@
     run(function () { return cmd('edit', 'json:' + JSON.stringify(data)); }, t('UI_SAVED'));
   }
 
-  // ---------- pokretanje ----------
+  // ---------- startup ----------
 
   function setStaticText() {
     var map = {
@@ -961,17 +961,17 @@
   function init() {
     setStaticText();
     adoptMaterial();
-    window.addEventListener('load', adoptMaterial);    // Material kopira svoje promenljive tek posle ucitavanja
+    window.addEventListener('load', adoptMaterial);    // Material copies its variables only after loading
     if (FIXED_PLAYER) {
       $('player').closest('.player-pick').hidden = true;
       renderPlayers();
     }
-    // Settings: samo novi tab. Material hvata klikove na veze u iframe-u i vodi iframe na njih,
-    // pa u iframe-u zaustavljamo klik pre njegovog handlera i otvaramo tab sami.
-    // Hvatamo u capture fazi na document-u, pa Material-ov handler ne moze da stigne prvi bez obzira na redosled.
+    // Settings: only a new tab. Material catches clicks on links in the iframe and sends the iframe to them,
+    // so in the iframe we stop the click before its handler and open the tab ourselves.
+    // We catch in the capture phase on the document, so Material's handler cannot get there first regardless of order.
     document.addEventListener('click', function (ev) {
       var a = ev.target && ev.target.closest ? ev.target.closest('#settings-link') : null;
-      if (!a || !parentDoc()) return;    // klasicni web: obicna veza (target=_blank)
+      if (!a || !parentDoc()) return;    // classic web UI: a plain link (target=_blank)
       ev.preventDefault();
       ev.stopImmediatePropagation();
       window.open(a.href, '_blank', 'noopener');

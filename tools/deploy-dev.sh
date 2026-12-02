@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kopira src/AudioCD u zivi Plugins folder Lyrion-a (bez sudo-a).
+# Copies src/AudioCD into the live Lyrion Plugins folder (without sudo).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

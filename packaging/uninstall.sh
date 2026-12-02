@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Uklanja plugin AudioCD. Pokrece se kao root:
+# Removes the AudioCD plugin. Run as root:
 #   sudo bash uninstall.sh
-# Restartuje Lyrion. Snimljeni albumi (CD-Rips) ostaju, a korisnik squeezeboxserver ostaje u grupi cdrom.
+# Restarts Lyrion. Ripped albums (CD-Rips) stay, and the squeezeboxserver user stays in the cdrom group.
 set -euo pipefail
 
 STAGE="$(cd "$(dirname "$0")" && pwd)"
@@ -12,8 +12,8 @@ EXT_PREFS="$PREFS/plugin/extensions.prefs"
 REPO_URL=https://nas963.github.io/lyrion-cd-plugin/repo.xml
 CUSTOM="$PREFS/material-skin/custom.js"
 
-# Uklanja samo AudioCD blok iz fajla (od "// AudioCD start" do "// AudioCD end"); ostalo se ne dira.
-# Upis je atomski (privremeni fajl u istom folderu pa rename). Fajl bez bloka se ne menja.
+# Removes only the AudioCD block from the file (from "// AudioCD start" to "// AudioCD end"); the rest is not touched.
+# The write is atomic (a temp file in the same folder, then rename). A file without the block does not change.
 remove_audiocd_block() {
     perl -e '
         my $file = shift;
@@ -40,7 +40,7 @@ remove_audiocd_block() {
 main() {
     [ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo bash uninstall.sh"; exit 1; }
 
-    # Lyrion stoji dok se menjaju plugin i prefs (pri gasenju upisuje svoje prefs)
+    # Lyrion is stopped while the plugin and prefs change (it writes its prefs on shutdown)
     systemctl stop lyrionmusicserver
     rm -rf "$PLUGIN" "$OLD_PLUGIN"
     if [ -f "$EXT_PREFS" ] && [ -f "$STAGE/lms-repo.py" ]; then

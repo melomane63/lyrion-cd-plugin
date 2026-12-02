@@ -1,8 +1,8 @@
 package Plugins::AudioCD::Ripper;
 
-# Red za rip-ovanje: provera slobodnog prostora, cyanrip u privremeni folder, premestanje u
-# folder albuma, istorija. Cist Perl, bez Slim zavisnosti; spawn i df se ubacuju (testovi).
-# Sva imena su Perl karakter stringovi; za fajl sistem se koduju preko Naming::fs_bytes.
+# Rip queue: free space check, cyanrip into a temp folder, move into the
+# album folder, history. Pure Perl, no Slim dependencies; spawn and df are injected (tests).
+# All names are Perl character strings; for the file system they are encoded via Naming::fs_bytes.
 
 use strict;
 use warnings;
@@ -28,9 +28,9 @@ my $SEQ = 0;
 
 sub _fs { Plugins::AudioCD::Naming::fs_bytes($_[0]) }
 
-# ---------- pomocne funkcije ----------
+# ---------- helper functions ----------
 
-# Potrebno mesto: trajanje * 176400 * 0.7 (FLAC) + 50 MiB rezerve.
+# Space needed: duration * 176400 * 0.7 (FLAC) + 50 MiB reserve.
 sub needed_bytes {
     my ($toc) = @_;
     my $lens = Plugins::AudioCD::DiscId::track_lengths($toc);
@@ -39,7 +39,7 @@ sub needed_bytes {
     return int($secs * BYTES_PER_SEC * 0.7) + RESERVE;
 }
 
-# Brise ostatke prekinutih rip-ova: <rips>/.audiocd-tmp/*. Poziva se pri startu, dok nista ne radi.
+# Deletes leftovers of interrupted rips: <rips>/.audiocd-tmp/*. Called at startup, while nothing is running.
 sub cleanup_stale {
     my ($rips_dir) = @_;
     return 0 unless defined $rips_dir && length $rips_dir;
@@ -56,14 +56,14 @@ sub cleanup_stale {
     return $n;
 }
 
-# df -Pk <dir> bez shell-a, sa rokom (Tools::df_free); slobodni bajtovi ili undef ako se ne moze
-# saznati (i kad df ne odgovori u roku: mrtav mrezni mount ne sme da zaustavi LMS).
+# df -Pk <dir> without a shell, with a deadline (Tools::df_free); free bytes or undef if it cannot be
+# found out (also when df does not answer in time: a dead network mount must not stop LMS).
 sub default_df {
     my ($dir) = @_;
     return Plugins::AudioCD::Tools::df_free(_fs($dir));
 }
 
-# ---------- objekat ----------
+# ---------- object ----------
 
 sub new {
     my ($class, %a) = @_;
@@ -125,8 +125,8 @@ sub _notify {
     return;
 }
 
-# note: 'no_speed' (rip ponovljen bez -S; vazi i kad ponovni pokusaj odustane u _start),
-# 'check_offset' (sve pesme AccurateRip mismatch, a disk je u bazi); vise napomena: zarezom.
+# note: 'no_speed' (rip repeated without -S; also applies when the retry gives up in _start),
+# 'check_offset' (all tracks AccurateRip mismatch, and the disc is in the database); several notes: comma separated.
 sub _add_history {
     my ($self, $rec, $result, %extra) = @_;
     my $d = $rec->{disc};
@@ -149,7 +149,7 @@ sub _add_history {
     return;
 }
 
-# ---------- javni API ----------
+# ---------- public API ----------
 
 sub _free {
     my ($self, $dir) = @_;
@@ -166,8 +166,8 @@ sub busy {
 
 sub history { return [ @{ $_[0]{history} } ] }
 
-# clear_history([keep => sub($entry) -> 0|1]) -> broj obrisanih. Brise samo unose istorije (i fajl
-# istorije), nikad snimljene albume na disku; keep cuva unose (npr. premestanje u biblioteku u toku).
+# clear_history([keep => sub($entry) -> 0|1]) -> number deleted. Deletes only history entries (and the history
+# file), never ripped albums on disk; keep keeps entries (for example a move to the library in progress).
 sub clear_history {
     my ($self, %o) = @_;
     my @keep = $o{keep} ? grep { $o{keep}->($_) } @{ $self->{history} } : ();
@@ -179,13 +179,13 @@ sub clear_history {
     return $removed;
 }
 
-# Posle premestanja u biblioteku istorija pokazuje na novu putanju.
+# After a move to the library the history points to the new path.
 sub update_path {
     my ($self, $id, $path) = @_;
     my ($e) = grep { defined $_->{id} && defined $id && $_->{id} eq $id } @{ $self->{history} };
     return 0 unless $e;
     $e->{path} = $path;
-    $e->{moved} = 1;    # u biblioteci (cinjenica sa servera, ne nagadjanje po putanji)
+    $e->{moved} = 1;    # in the library (a fact from the server, not a guess by path)
     $self->_save_history;
     return 1;
 }
@@ -211,7 +211,7 @@ sub status {
             track         => $c->{track},
             track_percent => $c->{track_percent},
             state         => $c->{cancel} ? 'cancelling' : 'ripping',
-            eject_after   => $c->{eject_after} ? 1 : 0,    # cyanrip -Q sam otvara fioku na kraju
+            eject_after   => $c->{eject_after} ? 1 : 0,    # cyanrip -Q opens the tray itself at the end
         } : undef,
         queue => [ map { _brief($_) } @{ $self->{queue} } ],
     };
@@ -281,7 +281,7 @@ sub cancel {
     return 1;
 }
 
-# Otkazuje tekuci i sve u redu (npr. disk izvadjen). $reason ide u istoriju.
+# Cancels the current rip and everything in the queue (for example disc removed). $reason goes into the history.
 sub abort_all {
     my ($self, $reason) = @_;
     $reason = 'aborted' unless defined $reason && length $reason;
@@ -297,9 +297,9 @@ sub abort_all {
     return scalar(@q) + ($c ? 1 : 0);
 }
 
-# Gasenje LMS-a: kill_all ne zove callback-ove, pa istoriju za tekuci rip i red upisujemo ovde,
-# sinhrono (istorija je na disku pre izlaska). Red se belezi kao 'cancelled' kao i tekuci.
-# Ne pokrece nista novo i ne zove on_change.
+# LMS shutdown: kill_all does not call callbacks, so we write the history for the current rip and the queue here,
+# synchronously (the history is on disk before exit). The queue is recorded as 'cancelled', like the current one.
+# Starts nothing new and does not call on_change.
 sub shutdown {
     my ($self, $reason) = @_;
     $reason = 'shutdown' unless defined $reason && length $reason;
@@ -314,7 +314,7 @@ sub shutdown {
     return scalar(@q) + ($c ? 1 : 0);
 }
 
-# Marker u tmp folderu rip-a: posle pada (kill -9) pri sledecem startu daje istoriju 'interrupted'.
+# Marker in the rip's tmp folder: after a crash (kill -9) the next start gives the history 'interrupted'.
 sub _write_marker {
     my ($self, $rec) = @_;
     my $d = $rec->{disc};
@@ -331,8 +331,8 @@ sub _write_marker {
     return;
 }
 
-# Pri startu: za svaki ostatak sa markerom i bez unosa u istoriji upisi error/interrupted, pa
-# obrisi ostatke (cleanup_stale). Vraca broj obrisanih foldera.
+# At startup: for each leftover with a marker and without a history entry write error/interrupted, then
+# delete the leftovers (cleanup_stale). Returns the number of deleted folders.
 sub recover_interrupted {
     my ($self, $rips_dir) = @_;
     return 0 unless defined $rips_dir && length $rips_dir;
@@ -354,7 +354,7 @@ sub recover_interrupted {
     return cleanup_stale($rips_dir);
 }
 
-# ---------- izvrsavanje ----------
+# ---------- execution ----------
 
 sub _pump {
     my ($self) = @_;
@@ -369,7 +369,7 @@ sub _pump {
 
 sub _start {
     my ($self, $rec) = @_;
-    $rec->{started}     //= $self->{now}->();    # pocetak ripa (ponovni pokusaj bez -S ga ne menja)
+    $rec->{started}     //= $self->{now}->();    # start of the rip (a retry without -S does not change it)
     $rec->{percent}       = 0;
     $rec->{track}         = undef;
     $rec->{track_percent} = 0;
@@ -380,7 +380,7 @@ sub _start {
     my $free = $self->_free($rec->{rips_dir});
     my $need = needed_bytes($rec->{toc});
     if (defined $free && $free < $need) {
-        $self->_add_history($rec, 'error', message => "no_space: potrebno $need, slobodno $free");
+        $self->_add_history($rec, 'error', message => "no_space: needed $need, free $free");
         $self->_notify;
         return;
     }
@@ -428,7 +428,7 @@ sub _start {
         );
     };
     if (!$job && !$rec->{finished}) {
-        my $err = $@ || 'spawn nije vratio posao';
+        my $err = $@ || 'spawn did not return a job';
         $self->_finish($rec, 'error', message => "spawn: $err");
         return;
     }
@@ -463,8 +463,8 @@ sub _on_line {
         $changed = 1;
     }
     elsif (defined $p->{accurip}) {
-        # Linije Accurip stizu posle linije zavrsene pesme; pripadaju poslednjoj
-        # cyanrip javlja v1 i v2 posebno: pesma je tacna ako se bar jedna slaze
+        # Accurip lines arrive after the line of the finished track; they belong to the last one
+        # cyanrip reports v1 and v2 separately: a track is accurate if at least one matches
         if (defined $rec->{last_done}) {
             my $cur = $rec->{accurip}{ $rec->{last_done} };
             $rec->{accurip}{ $rec->{last_done} } = $p->{accurip}
@@ -483,13 +483,13 @@ sub _on_exit {
         $self->_finish($rec, 'cancelled', defined $rec->{reason} ? (reason => $rec->{reason}) : ());
     }
     elsif ($status != 0 && !$rec->{no_speed} && grep { /does not support changing speeds/i } @{ $rec->{tail} }) {
-        # neki USB drajvovi ne menjaju brzinu pa cyanrip staje na -S: ponovi isti rip bez -S
+        # some USB drives do not change speed so cyanrip stops at -S: repeat the same rip without -S
         $rec->{no_speed} = 1;
         $self->{current} = undef;
         $rec->{job}      = undef;
         $self->_remove_tmp($rec);
         $self->_start($rec);
-        $self->_pump unless $self->{current};    # _start je mogao da odustane: red ne sme da zastane
+        $self->_pump unless $self->{current};    # _start may have given up: the queue must not stall
     }
     elsif ($status == 0) {
         my %res = eval { $self->_collect($rec) };
@@ -527,9 +527,9 @@ sub _remove_tmp {
     return;
 }
 
-# Fajl pesme $n koji je cyanrip napravio (-F '{track}') ili undef. cyanrip dopunjuje {track} nulama
-# prema broju pesama na disku (get_dir_tag_val, 0.9.0 i 0.9.3.1): do 9 pesama "1.flac", 10-99 "01.flac",
-# 100+ "001.flac". Ranije se trazio samo "1.flac", pa je rip diska sa 10+ pesama pucao na kraju.
+# File of track $n that cyanrip created (-F '{track}') or undef. cyanrip pads {track} with zeros
+# according to the number of tracks on the disc (get_dir_tag_val, 0.9.0 and 0.9.3.1): up to 9 tracks "1.flac", 10-99 "01.flac",
+# 100+ "001.flac". Earlier only "1.flac" was looked for, so a rip of a disc with 10+ tracks failed at the end.
 sub _track_src {
     my ($dir, $n) = @_;
     for my $name ($n . '.flac', sprintf('%02d.flac', $n), sprintf('%03d.flac', $n)) {
@@ -538,8 +538,8 @@ sub _track_src {
     return undef;
 }
 
-# Fajlovi u folderu sa datom ekstenzijom (bajt imena), sortirano; $ext undef = svi fajlovi.
-# cyanrip: <N>.flac (N dopunjen nulama na diskovima sa 10+ pesama) + jedan .log i .cue sa unicode znakovima u imenu.
+# Files in the folder with the given extension (name bytes), sorted; $ext undef = all files.
+# cyanrip: <N>.flac (N zero-padded on discs with 10+ tracks) + one .log and .cue with unicode characters in the name.
 sub _glob_files {
     my ($dir, $ext) = @_;
     opendir(my $dh, $dir) or return ();
@@ -557,16 +557,16 @@ sub _slurp {
     return $t;
 }
 
-# Premestanje unutar istog fajl sistema (tmp je pod rips folderom); hook $self->{rename} za testove.
+# Move within the same file system (tmp is under the rips folder); hook $self->{rename} for tests.
 sub _move {
     my ($self, $from, $to) = @_;
     $self->{rename}->($from, $to) or die "cannot move $from: $!\n";
     return 1;
 }
 
-# Gradi album u <tmp>/stage, pa ga jednim rename-om postavlja na odrediste. Greska ne ostavlja
-# nista sem sto brise tmp (a to radi pozivalac); nove prazne roditeljske foldere ukloni.
-# Vraca (result =>, accurip =>, path =>).
+# Builds the album in <tmp>/stage, then puts it at the destination with one rename. An error leaves
+# nothing except what deletes tmp (and the caller does that); new empty parent folders are removed.
+# Returns (result =>, accurip =>, path =>).
 sub _collect {
     my ($self, $rec) = @_;
     my $disc = $rec->{disc};
@@ -599,7 +599,7 @@ sub _collect {
     }
     if (defined $cue) {
         my $text = _slurp("$tmp/$cue");
-        # cyanrip 0.9 pise ceo put privremenog foldera ispred broja: FILE "var/.../1.flac"
+        # cyanrip 0.9 writes the whole path of the temp folder in front of the number: FILE "var/.../1.flac"
         $text =~ s{(FILE\s+")(?:[^"]*/)?(\d+)(\.flac")}{
             my ($pre, $n, $post) = ($1, $2, $3);
             defined $newname{ $n + 0 } ? $pre . _fs($newname{ $n + 0 }) . '"' : "$pre$n$post"
@@ -610,7 +610,7 @@ sub _collect {
         close $fh or die "cannot close $out: $!\n";
     }
 
-    # cyanrip pravi 0700/0664; Samba i ostali citaoci traze 0755/0644
+    # cyanrip creates 0700/0664; Samba and other readers want 0755/0644
     chmod 0644, map { "$stage/$_" } _glob_files($stage);
     chmod 0755, $stage;
 
@@ -630,8 +630,8 @@ sub _collect {
         1;
     };
     unless ($ok) {
-        my $e = $@ || 'nepoznata greska';
-        rmdir $_ for reverse @created;    # samo prazne, samo koje je ovaj rip napravio
+        my $e = $@ || 'unknown error';
+        rmdir $_ for reverse @created;    # only empty ones, only those this rip created
         die $e;
     }
 
@@ -640,8 +640,8 @@ sub _collect {
     $seen{notfound} = 1 if $rec->{accurip_seen}{notfound};
     my $overall = $seen{mismatch} ? 'mismatch' : $seen{match} ? 'match' : $seen{notfound} ? 'notfound' : 'none';
     my $sum = Plugins::AudioCD::Profiles::summary($log_text);
-    # Disk je u AccurateRip bazi, a nijedna pesma se ne slaze: klasican znak pogresnog ofseta drajva
-    # (bez podesenog ofseta cyanrip dobija -s 0). Delimican mismatch je losa kopija, ne ofset.
+    # The disc is in the AccurateRip database, and no track matches: a classic sign of a wrong drive offset
+    # (without a configured offset cyanrip gets -s 0). A partial mismatch is a bad copy, not the offset.
     my $all_bad = %states && !grep { $_ ne 'mismatch' } values %states;
     return (
         result  => $overall eq 'mismatch' ? 'accurip_mismatch' : 'ok',

@@ -1,13 +1,13 @@
 package Plugins::AudioCD::Url;
 
-# URL omota diska: jedno mesto za Menu, State, ProtocolHandler i Web (bez LMS-a, pa se moze ucitati svuda).
-# "cd." ispred discid-a drzi putanju van LMS-ovog resizera (vidi komentar u Web.pm).
+# Disc cover URL: one place for Menu, State, ProtocolHandler and Web (no LMS, so it can be loaded anywhere).
+# "cd." in front of the discid keeps the path out of the LMS resizer (see the comment in Web.pm).
 
 use strict;
 use warnings;
 use utf8;
 
-# plugins/AudioCD/cover/cd.<discid>.jpg (relativan, kako ga trazi Material)
+# plugins/AudioCD/cover/cd.<discid>.jpg (relative, as Material wants it)
 sub cover_url { my ($discid) = @_; return "plugins/AudioCD/cover/cd.$discid.jpg" }
 
 1;

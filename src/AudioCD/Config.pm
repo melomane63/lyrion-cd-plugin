@@ -1,6 +1,6 @@
 package Plugins::AudioCD::Config;
 
-# Cist Perl, bez LMS-a: folder za rip-ove i podrazumevane vrednosti prefs-a.
+# Pure Perl, no LMS: folder for rips and prefs default values.
 
 use strict;
 use warnings;
@@ -21,15 +21,15 @@ our %DEFAULTS = (
 	driveOffset          => '',
 	driveOffsetAuto      => {},        # AccurateRip list lookup for the current drive (DriveOffset::result)
 	autoLoad             => 1,
-	onInsert             => 'none',    # none | play | rip (zamenjuje stari autoRip)
-	autoPlayPlayer       => '',        # ID plejera za onInsert = play
+	onInsert             => 'none',    # none | play | rip (replaces the old autoRip)
+	autoPlayPlayer       => '',        # player ID for onInsert = play
 	autoRipProfile       => 'balanced',
 	ejectAfterRip        => 0,
 	notify               => 1,
 	polling              => 1,
 	secureCache          => 0,
 	earlyPlay            => 1,
-	directPlay           => 0,         # bez ucitavanja celog diska; vazi za sve plejere
+	directPlay           => 0,         # without loading the whole disc; applies to all players
 	libraryDir           => '',
 	ripsDir              => '',
 	noRipWhileLocalPlays => 0,
@@ -37,15 +37,15 @@ our %DEFAULTS = (
 
 our @ON_INSERT = qw(none play rip);
 
-# Staro podesavanje autoRip (do 1.4.0) -> onInsert; poziva se pre prefs->init.
-# migrate_on_insert($onInsert, $autoRip) -> vrednost za upis ili undef (nema sta da se prenese)
+# Old autoRip setting (up to 1.4.0) -> onInsert; called before prefs->init.
+# migrate_on_insert($onInsert, $autoRip) -> value to write, or undef (nothing to carry over)
 sub migrate_on_insert {
 	my ($on, $rip) = @_;
 	return !defined $on && $rip ? 'rip' : undef;
 }
 
-# Cita KEY=value fajl (shell stil). Nepostojeci fajl daje {}. Vrednosti su karakter stringovi
-# (UTF-8 se dekoduje; neispravan UTF-8 ostaje kako jeste), bajtovi tek na granici sa fs (Naming::fs_bytes).
+# Reads a KEY=value file (shell style). A missing file gives {}. Values are character strings
+# (UTF-8 is decoded; invalid UTF-8 stays as it is), bytes only at the boundary with the fs (Naming::fs_bytes).
 sub parse_env_file {
 	my ($path) = @_;
 	my %kv;
@@ -62,7 +62,7 @@ sub parse_env_file {
 		if ($val =~ /\A"([^"]*)"/ || $val =~ /\A'([^']*)'/) {
 			$val = $1;
 		} else {
-			$val =~ s/\s+#.*\z//;    # komentar na kraju linije
+			$val =~ s/\s+#.*\z//;    # comment at the end of the line
 			$val =~ s/\s+\z//;
 		}
 		my $dec = eval { Encode::decode('UTF-8', $val, Encode::FB_CROAK | Encode::LEAVE_SRC) };
@@ -73,7 +73,7 @@ sub parse_env_file {
 	return \%kv;
 }
 
-# audioos.conf > defaults.conf > ugradjeni podrazumevani.
+# audioos.conf > defaults.conf > built-in defaults.
 sub default_rips_dir {
 	my (%opt) = @_;
 	my @files = (
@@ -87,7 +87,7 @@ sub default_rips_dir {
 	return FALLBACK_RIPS;
 }
 
-# Neprazan pref pobedjuje; inace podrazumevani.
+# A non-empty pref wins; otherwise the default.
 sub rips_dir {
 	my ($pref, %opt) = @_;
 	return $pref if defined $pref && length $pref;

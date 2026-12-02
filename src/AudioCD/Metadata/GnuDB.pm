@@ -1,8 +1,8 @@
 package Plugins::AudioCD::Metadata::GnuDB;
 
-# GnuDB (CDDB protokol 6, UTF-8) kao rezerva kad MusicBrainz nema disk. Cist Perl, bez Slim zavisnosti.
-# HTTP radi Lookup; ovde su samo URL-ovi i parsiranje. Ulazni tekst je vec dekodiran (Perl znakovi).
-# Zahtevi ne nose nikakve licne podatke: hello string je staticki.
+# GnuDB (CDDB protocol 6, UTF-8) as a fallback when MusicBrainz does not have the disc. Pure Perl, no Slim dependencies.
+# Lookup does the HTTP; here there are only URLs and parsing. The input text is already decoded (Perl characters).
+# Requests carry no personal data: the hello string is static.
 
 use strict;
 use warnings;
@@ -24,7 +24,7 @@ sub _hello {
 	return 'hello=audiocd+lyrion-cd-plugin+AudioCD+' . _esc($version) . '&proto=6';
 }
 
-# cddb query <id> <n> <offset+150>... <sekunde>; sve pesme (i data), kao u DiscId::cddb_id.
+# cddb query <id> <n> <offset+150>... <seconds>; all tracks (data too), as in DiscId::cddb_id.
 sub query_url {
 	my ($toc, $cddbid, $version) = @_;
 	my @tracks = sort { $a->{n} <=> $b->{n} } @{ $toc->{tracks} || [] };
@@ -45,7 +45,7 @@ sub _lines {
 	return map { s/\r$//r } split /\n/, $text;
 }
 
-# 200: jedan pogodak u prvoj liniji; 210/211: lista do linije '.'; ostalo (202, 4xx, 5xx): nema pogodaka.
+# 200: one match in the first line; 210/211: list up to the '.' line; the rest (202, 4xx, 5xx): no matches.
 sub parse_query {
 	my ($text) = @_;
 	my @lines = _lines($text);
@@ -65,7 +65,7 @@ sub parse_query {
 	return \@out;
 }
 
-# Vrednosti istog kljuca (DTITLE, TTITLEn) mogu biti razbijene u vise linija; spajaju se redom.
+# Values of the same key (DTITLE, TTITLEn) can be split over several lines; they are joined in order.
 sub parse_read {
 	my ($text, $track_count) = @_;
 	my (%f, $cddbid);
@@ -83,7 +83,7 @@ sub parse_read {
 		($artist, $album) = ($1, $2);
 	}
 	else {
-		# bez ' / ': izvodjac je isti kao album
+		# without ' / ': the artist is the same as the album
 		($artist, $album) = ($dtitle, $dtitle);
 	}
 

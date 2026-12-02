@@ -1,8 +1,8 @@
 package Plugins::AudioCD::Menu;
 
-# Cvor "Audio CD" u My Music (aplikacije i Material): disk kao stavka (Play/Add u zaglavlju), Ripuj, Izbaci.
-# feed() i node() su cisti (bez Slim::*): State snapshot i akcije dolaze spolja, pa se testiraju
-# bez LMS-a. LMS se dodiruje tek u default_run() (audiocd CLI preko executeRequest).
+# "Audio CD" node in My Music (apps and Material): the disc as an item (Play/Add in the header), Rip, Eject.
+# feed() and node() are pure (no Slim::*): the State snapshot and actions come from outside, so they are tested
+# without LMS. LMS is touched only in default_run() (audiocd CLI via executeRequest).
 
 use strict;
 use warnings;
@@ -15,7 +15,7 @@ use Plugins::AudioCD::Url;
 use constant ICON  => 'plugins/AudioCD/cd-generic.png';
 use constant WEIGHT => 95;
 
-# Cvor za Slim::Menu::BrowseLibrary->registerNode ($feed: coderef XMLBrowser feed-a).
+# Node for Slim::Menu::BrowseLibrary->registerNode ($feed: coderef of the XMLBrowser feed).
 sub node {
 	my ($feed) = @_;
 	return {
@@ -36,14 +36,14 @@ sub _tr {
 	return defined $s ? $s : $token;
 }
 
-# Tekst za token, ili $fallback kad string ne postoji (string sub vraca undef/prazno).
+# Text for a token, or $fallback when the string does not exist (the string sub returns undef/empty).
 sub _tr_or {
 	my ($o, $fallback, $token, @args) = @_;
 	my $s = $o->{string}->($token, @args);
 	return defined $s && length $s ? $s : $fallback;
 }
 
-# audiocd komanda preko LMS-a: ($ok, $err).
+# audiocd command via LMS: ($ok, $err).
 sub default_run {
 	my ($client, $cmd) = @_;
 	require Slim::Control::Request;
@@ -52,7 +52,7 @@ sub default_run {
 	return defined $err ? (undef, { error => $err }) : (1, undef);
 }
 
-# Stavka-link koja izvrsi audiocd komandu i odgovori jednom tekstualnom stavkom.
+# Link item that runs an audiocd command and answers with one text item.
 sub _action {
 	my ($o, $name, $cmd, $ok_token) = @_;
 	return {
@@ -74,7 +74,7 @@ sub _play_action {
 }
 
 # feed($client, $cb, $args, $snapshot, \%opts): XMLBrowser OPML.
-#   opts: string => sub($token, @args), run => sub($client, \@cmd) -> ($ok, $err), profile => ime profila rip-a
+#   opts: string => sub($token, @args), run => sub($client, \@cmd) -> ($ok, $err), profile => rip profile name
 sub feed {
 	my ($client, $cb, $args, $snap, $opts) = @_;
 	my %o = (
@@ -128,9 +128,9 @@ sub feed {
 
 	my @items;
 	if (@audio) {
-		# Disk je jedna stavka tipa playlist: Material zaglavlje otvorenog diska dobija Play/Add iz
-		# njenih akcija (a.current.actions.play), pa Play ide preko "audiocd play track:1" (celi disk,
-		# kes), a Add je podrazumevani "browselibrary playlist add" cele stavke (sve audiocd:// pesme).
+		# The disc is one item of type playlist: the Material header of the opened disc gets Play/Add from
+		# its actions (a.current.actions.play), so Play goes via "audiocd play track:1" (whole disc,
+		# cache), and Add is the default "browselibrary playlist add" of the whole item (all audiocd:// tracks).
 		my $sub = _tr(\%o, 'PLUGIN_AUDIOCD_MENU_TRACKS', scalar @audio);
 		$sub = "$disc->{year} · $sub" if defined $disc->{year} && length $disc->{year};
 		push @items, {

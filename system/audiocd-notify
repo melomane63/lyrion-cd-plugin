@@ -1,8 +1,8 @@
 #!/bin/sh
-# AudioCD: javlja Lyrion-u da je disk ubacen (load) ili izvadjen (eject_event).
-# Upotreba: audiocd-notify <ime-uredjaja, npr. sr0>
-# Zavisnosti: udevadm, curl. Uvek izlazi sa 0, cak i kad Lyrion ne radi.
-# Za testove: AUDIOCD_UDEVADM, AUDIOCD_CURL, AUDIOCD_PREFS.
+# AudioCD: tells Lyrion that a disc was inserted (load) or removed (eject_event).
+# Usage: audiocd-notify <device-name, for example sr0>
+# Dependencies: udevadm, curl. Always exits with 0, even when Lyrion is not running.
+# For tests: AUDIOCD_UDEVADM, AUDIOCD_CURL, AUDIOCD_PREFS.
 
 UDEVADM="${AUDIOCD_UDEVADM:-udevadm}"
 CURL="${AUDIOCD_CURL:-curl}"

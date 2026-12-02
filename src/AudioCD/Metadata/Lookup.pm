@@ -1,17 +1,17 @@
 package Plugins::AudioCD::Metadata::Lookup;
 
-# Redosled izvora metapodataka: MusicBrainz -> GnuDB -> CD-Text -> genericki.
-# Cist Perl, bez Slim zavisnosti: HTTP, pokretanje procesa i tajmeri se ubacuju (Plugin ih vezuje na LMS).
+# Order of metadata sources: MusicBrainz -> GnuDB -> CD-Text -> generic.
+# Pure Perl, no Slim dependencies: HTTP, process start and timers are injected (the Plugin binds them to LMS).
 #
 #   http_get => sub ($url, $cb_ok->($body_bytes, $status), $cb_err->($msg))
 #   run_cmd  => sub (\@argv, $cb->($stdout_bytes))
 #   timer    => sub ($secs, $cb)
-#   now      => sub { vreme u sekundama (moze biti razlomljeno) }
+#   now      => sub { time in seconds (can be fractional) }
 #
-# Zahtevi ne nose nikakve licne podatke: samo disc ID / TOC / CDDB parametri; User-Agent dodaje getter.
-# MusicBrainz zahtevi idu kroz limiter (najmanje 1 s razmaka); GnuDB ne treba limiter.
-# Telo odgovora stize kao bajtovi: MusicBrainz parser ih sam dekodira (JSON::PP->utf8),
-# a GnuDB tekst se ovde dekodira iz UTF-8 pre parsiranja.
+# Requests carry no personal data: only disc ID / TOC / CDDB parameters; the getter adds the User-Agent.
+# MusicBrainz requests go through a limiter (at least 1 s apart); GnuDB does not need a limiter.
+# The response body arrives as bytes: the MusicBrainz parser decodes it itself (JSON::PP->utf8),
+# and the GnuDB text is decoded from UTF-8 here before parsing.
 
 use strict;
 use warnings;
@@ -27,8 +27,8 @@ use Plugins::AudioCD::Metadata::GnuDB;
 use Plugins::AudioCD::Metadata::CdText;
 
 use constant MB_INTERVAL    => 1;
-use constant CDTEXT_TIMEOUT => 10;    # watchdog za cd-info
-use constant LOOKUP_TIMEOUT => 60;    # watchdog za ceo lookup
+use constant CDTEXT_TIMEOUT => 10;    # watchdog for cd-info
+use constant LOOKUP_TIMEOUT => 60;    # watchdog for the whole lookup
 
 sub new {
 	my ($class, %a) = @_;
@@ -40,7 +40,7 @@ sub new {
 		timer    => $a{timer},
 		now      => $a{now} || sub { Time::HiRes::time() },
 		version  => defined $a{version} ? $a{version} : '0',
-		device   => $a{device},    # string ili sub (Plugin cita pref za svaki lookup)
+		device   => $a{device},    # string or sub (the Plugin reads the pref for each lookup)
 		next_mb  => undef,
 	}, $class;
 }
@@ -79,7 +79,7 @@ sub fill_lengths {
 	return $disc;
 }
 
-# Mala slova, bez akcenata, razmaci svedeni i skinuti: za poredjenje naslova albuma.
+# Lower case, no accents, spaces collapsed and trimmed: for comparing album titles.
 sub _norm_title {
 	my ($s) = @_;
 	$s = '' unless defined $s;
@@ -97,15 +97,15 @@ sub _decode_utf8 {
 	return Encode::decode('UTF-8', $bytes);
 }
 
-# Zastita: $cb se izvrsava najvise jednom.
+# Guard: $cb runs at most once.
 sub _once {
 	my ($cb) = @_;
 	my $fired = 0;
 	return sub { return if $fired++; return $cb->(@_) };
 }
 
-# HTTP zahtev sa garancijom: tacno jedan od ok/err se izvrsava (drugi poziv se ignorise);
-# izuzetak u ok handleru ili u samom getteru postaje err.
+# HTTP request with a guarantee: exactly one of ok/err runs (a second call is ignored);
+# an exception in the ok handler or in the getter itself becomes err.
 sub _get {
 	my ($self, $url, $ok, $err) = @_;
 	my $fired = 0;
@@ -122,7 +122,7 @@ sub _get {
 	return;
 }
 
-# MusicBrainz zahtev kroz limiter: svaki dobija svoj termin, najmanje MB_INTERVAL posle prethodnog.
+# MusicBrainz request through the limiter: each gets its own slot, at least MB_INTERVAL after the previous one.
 sub _mb_get {
 	my ($self, $url, $ok, $err) = @_;
 	my $now  = $self->{now}->();
@@ -143,14 +143,14 @@ sub _track_count {
 	return scalar(my @a = Plugins::AudioCD::DiscId::audio_tracks($toc));
 }
 
-# Disk bez albuma I bez izvodjaca je promasaj (parse_read na gresci vraca prazan disk).
+# A disc without an album AND without an artist is a miss (parse_read returns an empty disc on error).
 sub _usable {
 	my ($disc) = @_;
 	return 0 unless ref $disc eq 'HASH';
 	return ((defined $disc->{album} && length $disc->{album}) || (defined $disc->{artist} && length $disc->{artist})) ? 1 : 0;
 }
 
-# GnuDB: query -> prvi pogodak -> read. $cb->($disc|undef) tacno jednom. Los/prazan odgovor je promasaj.
+# GnuDB: query -> first match -> read. $cb->($disc|undef) exactly once. A bad/empty answer is a miss.
 sub _gnudb {
 	my ($self, $toc, $cddbid, $cb) = @_;
 	$cb = _once($cb);
@@ -180,7 +180,7 @@ sub _gnudb {
 	return;
 }
 
-# CD-Text: watchdog CDTEXT_TIMEOUT s; zakasneli rezultat se ignorise.
+# CD-Text: watchdog CDTEXT_TIMEOUT s; a late result is ignored.
 sub _cdtext {
 	my ($self, $toc, $cb) = @_;
 	return $cb->(undef) unless ref $self->{run_cmd} eq 'CODE';
@@ -211,7 +211,7 @@ sub _candidate_of {
 	return { release_id => undef, title => $disc->{album}, artist => $disc->{artist}, disc => $disc };
 }
 
-# Sklapa rezultat (bez poziva callback-a); umire na gresci.
+# Assembles the result (without calling the callback); dies on error.
 sub _build {
 	my ($toc, $ids, $cands, $selected, $fuzzy) = @_;
 	for my $c (@$cands) {
@@ -233,7 +233,7 @@ sub _build {
 	};
 }
 
-# lookup($toc, $cb, offline => 1): offline preskace MusicBrainz i GnuDB (samo CD-Text ili genericki).
+# lookup($toc, $cb, offline => 1): offline skips MusicBrainz and GnuDB (only CD-Text or generic).
 sub lookup {
 	my ($self, $toc, $cb, %opt) = @_;
 	my $ids = {
@@ -243,7 +243,7 @@ sub lookup {
 	my $count = _track_count($toc);
 	my $done  = 0;
 
-	# Isporuka: tacno jednom; ako sklapanje pukne, ide se na sledeci izvor.
+	# Delivery: exactly once; if assembling fails, it goes on to the next source.
 	my $deliver = sub {
 		my ($cands, $sel, $fuzzy, $next) = @_;
 		return if $done;
@@ -282,7 +282,7 @@ sub lookup {
 		});
 	};
 
-	# Ukupni watchdog: sta god da visi, lookup zavrsava genericki.
+	# Overall watchdog: whatever hangs, the lookup ends generic.
 	$self->{timer}->(LOOKUP_TIMEOUT, sub { $fallback_generic->() });
 
 	if ($opt{offline}) { $try_cdtext->(); return }
@@ -295,10 +295,10 @@ sub lookup {
 
 		my $exact = Plugins::AudioCD::Metadata::MusicBrainz::has_exact_match($body, $ids->{discid});
 		return $deliver->($cands, 0, 0, $try_gnudb) if $exact;
-		# Jedan priblizan kandidat: oznaka fuzzy, GnuDB nije potreban.
+		# One approximate candidate: marked fuzzy, GnuDB is not needed.
 		return $deliver->($cands, 0, 1, $try_gnudb) if @$cands < 2;
 
-		# Priblizan pogodak sa vise izdanja: GnuDB pomaze da se preselektuje pravo izdanje.
+		# Approximate match with several releases: GnuDB helps to preselect the right release.
 		$self->_gnudb($toc, $ids->{cddbid}, sub {
 			my ($g) = @_;
 			return if $done;

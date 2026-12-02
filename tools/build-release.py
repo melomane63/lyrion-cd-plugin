@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Pravi paket za instalaciju: python build-release.py <verzija>
+"""Builds the installation package: python build-release.py <version>
 
-Rezultat je folder dist/ sa audiocd.zip (prva instalacija preko get.sh: plugin + sistemski deo), njegovim
-otiskom, skriptom get.sh i AudioCD-<verzija>.zip (samo plugin, za Lyrion-ov repozitorijum), i repo.xml u
-korenu repoa (GitHub Pages: https://nas963.github.io/lyrion-cd-plugin/repo.xml). Preko repo.xml Lyrion
-sam azurira plugin; commit-uje se repo.xml bas onog zip-a koji se objavljuje (svaki build menja SHA-1).
+The result is the dist/ folder with audiocd.zip (first installation via get.sh: plugin + system part), its
+checksum, the get.sh script and AudioCD-<version>.zip (plugin only, for the Lyrion repository), and repo.xml in
+the repo root (GitHub Pages: https://nas963.github.io/lyrion-cd-plugin/repo.xml). Through repo.xml Lyrion
+updates the plugin itself; the repo.xml of exactly the zip being published is committed (every build changes the SHA-1).
 """
 import hashlib
 import pathlib
@@ -15,13 +15,13 @@ import zipfile
 from xml.sax.saxutils import escape
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# Vreme pravljenja, ne fiksni datum: LMS osvezava kes stringova samo kad strings.txt postane noviji.
+# Build time, not a fixed date: LMS refreshes its strings cache only when strings.txt becomes newer.
 BUILD_TIME = time.localtime()[:6]
 PLUGIN = ROOT / 'src' / 'AudioCD'
 NAME = 'AudioCD'
 GITHUB = 'https://github.com/nas963/lyrion-cd-plugin'
 SYSTEM = ROOT / 'system'
-# Fajlovi u system/ nemaju sufiks (audiocd-notify) ili imaju .rules/.service/.conf.
+# Files in system/ have no suffix (audiocd-notify) or have .rules/.service/.conf.
 TEXT_SUFFIXES = {'', '.pm', '.txt', '.html', '.js', '.xml', '.sh', '.md', '.svg', '.css',
                  '.rules', '.service', '.conf', '.json'}
 
@@ -29,7 +29,7 @@ TEXT_SUFFIXES = {'', '.pm', '.txt', '.html', '.js', '.xml', '.sh', '.md', '.svg'
 def lf_bytes(path):
     data = path.read_bytes()
     if path.suffix in TEXT_SUFFIXES and b'\r' in data:
-        raise SystemExit(f'CRLF u fajlu: {path}')
+        raise SystemExit(f'CRLF in file: {path}')
     return data
 
 
@@ -48,7 +48,7 @@ def main():
     dist = ROOT / 'dist'
     dist.mkdir(exist_ok=True)
     top = f'audiocd-{version}'
-    # Stalan naziv omogucava adresu /releases/latest/download/audiocd.zip.
+    # A fixed name enables the address /releases/latest/download/audiocd.zip.
     target = dist / 'audiocd.zip'
     with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as out:
         for name in ('install.sh', 'uninstall.sh', 'lms-repo.py'):
@@ -61,7 +61,7 @@ def main():
                 continue
             add(out, f'{top}/system/{path.relative_to(SYSTEM).as_posix()}', lf_bytes(path),
                 executable=(path.name == 'audiocd-notify'))
-        # Verzija ide i u install.xml i u Plugin.pm ($VERSION: User-Agent, status); test 50 trazi da budu iste.
+        # The version goes into both install.xml and Plugin.pm ($VERSION: User-Agent, status); test 50 requires them to be the same.
         found_xml = found_pm = False
         plugin_files = []
         for path in sorted(PLUGIN.rglob('*')):
@@ -72,26 +72,26 @@ def main():
                 data, count = re.subn(rb'<version>[^<]*</version>',
                                       b'<version>' + version.encode() + b'</version>', data)
                 if count != 1:
-                    raise SystemExit('install.xml: ocekivan tacno jedan <version>')
+                    raise SystemExit('install.xml: expected exactly one <version>')
                 found_xml = True
             if path.name == 'Plugin.pm' and path.parent == PLUGIN:
                 data, count = re.subn(rb"our \$VERSION = '[^']*';",
                                       b"our $VERSION = '" + version.encode() + b"';", data)
                 if count != 1:
-                    raise SystemExit('Plugin.pm: ocekivan tacno jedan our $VERSION')
+                    raise SystemExit('Plugin.pm: expected exactly one our $VERSION')
                 found_pm = True
             add(out, f'{top}/AudioCD/{path.relative_to(PLUGIN).as_posix()}', data)
             plugin_files.append((path.relative_to(PLUGIN).as_posix(), data))
         if not found_xml:
-            raise SystemExit('Nema src/AudioCD/install.xml')
+            raise SystemExit('Missing src/AudioCD/install.xml')
         if not found_pm:
-            raise SystemExit('Nema src/AudioCD/Plugin.pm')
+            raise SystemExit('Missing src/AudioCD/Plugin.pm')
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     (dist / 'audiocd.zip.sha256').write_text(f'{digest}  audiocd.zip\n', encoding='ascii', newline='\n')
     (dist / 'get.sh').write_bytes(lf_bytes(ROOT / 'packaging' / 'get.sh'))
     print(target)
 
-    # Zip za Lyrion-ov repozitorijum: folder AudioCD/ (isti fajlovi kao u paketu), i repo.xml
+    # Zip for the Lyrion repository: folder AudioCD/ (the same files as in the package), and repo.xml
     lms_zip = dist / f'{NAME}-{version}.zip'
     with zipfile.ZipFile(lms_zip, 'w', zipfile.ZIP_DEFLATED) as out:
         for rel, data in plugin_files:
@@ -126,7 +126,7 @@ def main():
 
 
 def strings(key):
-    """EN i SR tekst jednog kljuca iz strings.txt."""
+    """EN and SR text of one key from strings.txt."""
     out, cur = {}, None
     for line in (PLUGIN / 'strings.txt').read_text(encoding='utf-8').splitlines():
         if line and not line[0].isspace():

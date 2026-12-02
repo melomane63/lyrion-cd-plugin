@@ -1,10 +1,10 @@
 package Plugins::AudioCD::Cache;
 
-# Kes za Play: pesme diska se izvlace jedna po jedna (cd-paranoia | flac -0) u
-# <cache_dir>/<discid>/NN.flac (prvo NN.flac.part, pa rename kad je gotova).
-# Redosled: od izabrane pesme do kraja, pa od pocetka; prioritize() pomera pesmu na pocetak reda.
-# Cuva se samo jedan disk. Cist Perl, bez Slim zavisnosti; spawn se ubacuje (testovi).
-# Bit-perfect: cd-paranoia daje 44.1 kHz / 16 bit WAV, flac -0 je bez gubitaka, nema obrade.
+# Cache for Play: the disc tracks are extracted one by one (cd-paranoia | flac -0) into
+# <cache_dir>/<discid>/NN.flac (first NN.flac.part, then rename when it is done).
+# Order: from the chosen track to the end, then from the start; prioritize() moves a track to the front of the queue.
+# Only one disc is kept. Pure Perl, no Slim dependencies; spawn is injected (tests).
+# Bit-perfect: cd-paranoia gives 44.1 kHz / 16 bit WAV, flac -0 is lossless, there is no processing.
 
 use strict;
 use warnings;
@@ -19,32 +19,32 @@ use Plugins::AudioCD::Jobs;
 use Plugins::AudioCD::Tools;
 use Plugins::AudioCD::Wave;
 
-use constant WAIT_MAX => 120;    # sekundi cekanja na pesmu bez napretka
-use constant HARD_MAX => 600;    # apsolutna granica cekanja (i dok .part raste)
-use constant EARLY_SECS => 15;     # s muzike u .part pre ranog pustanja (sa secure duplo)
-use constant EARLY_DIRECT => 5;    # isto, za direktno pustanje
-use constant WAITING_TTL => 3;    # s; cekac koji se toliko nije javio vise ne drzi tekucu pesmu
-use constant EARLY_MIN_SPEED => 4; # sporiji drajv ne stize da puni brze nego sto plejer trosi
-use constant ENSURE_RETRY => 60;    # s, ponavljanje pokretanja kesa dok cd-info / proces / lookup pustaju drajv
+use constant WAIT_MAX => 120;    # seconds of waiting for a track without progress
+use constant HARD_MAX => 600;    # absolute waiting limit (also while .part grows)
+use constant EARLY_SECS => 15;     # s of music in .part before early play (double with secure)
+use constant EARLY_DIRECT => 5;    # the same, for direct play
+use constant WAITING_TTL => 3;    # s; a waiter that has not reported for that long no longer holds the current track
+use constant EARLY_MIN_SPEED => 4; # a slower drive cannot fill faster than the player consumes
+use constant ENSURE_RETRY => 60;    # s, retrying the cache start while cd-info / a process / lookup release the drive
 
-# MusicBrainz disc ID: 28 znakova base64 (+/= -> ._-), uvek se zavrsava sa '-'.
+# MusicBrainz disc ID: 28 base64 characters (+/= -> ._-), always ends with '-'.
 sub valid_discid {
 	my ($id) = @_;
 	return defined $id && $id =~ /^[A-Za-z0-9._-]{27}-\z/ ? 1 : 0;
 }
 
-# Izvodjac pesme, a ako ga nema (ili je prazan) izvodjac diska.
+# Track artist, and if there is none (or it is empty) the disc artist.
 sub track_artist {
 	my ($t, $disc) = @_;
 	return (defined $t->{artist} && length $t->{artist}) ? $t->{artist} : $disc->{artist};
 }
 
-# ---------- folder kesa ----------
+# ---------- cache folder ----------
 
 use constant BYTES_PER_SEC => 176400;
 use constant RESERVE       => 20 * 1024 * 1024;
 
-# Potrebno mesto za kes diska: audio sekunde * 176400 * 0.65 (flac -0) + 20 MB.
+# Space needed for the disc cache: audio seconds * 176400 * 0.65 (flac -0) + 20 MB.
 sub needed_bytes {
 	my ($toc) = @_;
 	my $secs = 0;
@@ -52,7 +52,7 @@ sub needed_bytes {
 	return int($secs * BYTES_PER_SEC * 0.65) + RESERVE;
 }
 
-# cache_dir(candidates => [...]) -> prvi koji postoji ili moze da se napravi i upisiv je; inace undef
+# cache_dir(candidates => [...]) -> the first that exists or can be created and is writable; otherwise undef
 sub cache_dir {
 	my (%a) = @_;
 	for my $d (@{ $a{candidates} || [] }) {
@@ -63,7 +63,7 @@ sub cache_dir {
 	return undef;
 }
 
-# ---------- objekat ----------
+# ---------- object ----------
 
 sub new {
 	my ($class, %a) = @_;
@@ -71,31 +71,31 @@ sub new {
 	return bless {
 		spawn     => $a{spawn} || sub { Plugins::AudioCD::Jobs->spawn(@_) },
 		dir       => $a{dir},
-		candidates => $a{candidates} || [],    # folderi za kes redom; bira se prvi sa dovoljno mesta
+		candidates => $a{candidates} || [],    # cache folders in order; the first with enough space is chosen
 		df        => $a{df} || \&Plugins::AudioCD::Tools::df_free,
 		last_error => undef,
-		device    => $a{device},    # string ili sub (pref se cita za svaku pesmu)
-		secure    => $a{secure},    # 0|1 ili sub
-		speed     => $a{speed},     # brzina citanja (-S) ili sub; undef = bez ogranicenja
-		early     => $a{early},     # 0|1 ili sub: pustanje dok se pesma jos izvlaci
-		direct    => $a{direct},    # 0|1 ili sub: bez ucitavanja celog diska, samo trazena pesma i sledeca
+		device    => $a{device},    # string or sub (the pref is read for each track)
+		secure    => $a{secure},    # 0|1 or sub
+		speed     => $a{speed},     # read speed (-S) or sub; undef = no limit
+		early     => $a{early},     # 0|1 or sub: play while the track is still being extracted
+		direct    => $a{direct},    # 0|1 or sub: without loading the whole disc, only the requested track and the next
 		on_change => $a{on_change},
-		on_mismatch => $a{on_mismatch},    # pesma nije duga kao u TOC-u: u drajvu je mozda drugi disk
+		on_mismatch => $a{on_mismatch},    # the track is not as long as in the TOC: maybe another disc is in the drive
 		paranoia  => $a{paranoia} || Plugins::AudioCD::Tools::find('cd-paranoia') || 'cd-paranoia',
 		flac      => $a{flac} || Plugins::AudioCD::Tools::find('flac') || 'flac',
 		discid    => undef,
 		disc      => undef,
-		tracks    => [],    # brojevi audio pesama, po redu
+		tracks    => [],    # numbers of the audio tracks, in order
 		queue     => [],
 		done      => {},
 		failed    => {},
 		current   => undef,
-		waiters   => {},    # kljuc (plejer) => generacija poslednjeg cekaca
-		waiting   => {},    # kljuc => { n, t } dok cekac ceka pesmu
-		dying     => undef, # prekinuta pesma ciji proces jos drzi drajv; sledeca krece kad izadje
-		# talasni oblik (Wave.pm): argv pomocnog procesa bez ulaza i izlaza; undef = iskljuceno
+		waiters   => {},    # key (player) => generation of the last waiter
+		waiting   => {},    # key => { n, t } while a waiter waits for a track
+		dying     => undef, # interrupted track whose process still holds the drive; the next one starts when it exits
+		# waveform (Wave.pm): argv of the helper process without input and output; undef = off
 		wave_helper => $a{wave_helper},
-		waves     => {},    # pesme sa gotovim NN.wave.json
+		waves     => {},    # tracks with a finished NN.wave.json
 		wave_queue => [],
 		wave_job  => undef, # { n, job }
 	}, $class;
@@ -108,13 +108,13 @@ sub _notify {
 	return;
 }
 
-# Vrednost ili code ref (Plugin daje sub koji cita pref: promena vazi bez restarta).
+# A value or a code ref (the Plugin gives a sub that reads the pref: a change applies without a restart).
 sub _val { my ($v) = @_; return ref $v eq 'CODE' ? $v->() : $v }
 sub _device { my $d = _val($_[0]{device}); return defined $d && length $d ? $d : '/dev/cdrom' }
 sub _secure { return _val($_[0]{secure}) ? 1 : 0 }
 sub direct  { return _val($_[0]{direct}) ? 1 : 0 }
 
-# Opcija brzine za cd-paranoia. Drajv koji ne menja brzinu: cd-paranoia to prijavi i nastavlja.
+# Speed option for cd-paranoia. A drive that does not change speed: cd-paranoia reports it and continues.
 sub _speed_args {
 	my ($self) = @_;
 	my $s = _val($self->{speed});
@@ -125,14 +125,14 @@ sub _disc_dir { "$_[0]{dir}/$_[1]" }
 sub _file { my ($self, $n) = @_; return sprintf('%s/%02d.flac', $self->_disc_dir($self->{discid}), $n) }
 sub _wave_file { my ($self, $n) = @_; return sprintf('%s/%02d.wave.json', $self->_disc_dir($self->{discid}), $n) }
 
-# Kandidati za folder kesa, redom (Plugin: /run/audiocd, /dev/shm/audiocd, LMS cache); bez njih samo dir.
+# Candidates for the cache folder, in order (Plugin: /run/audiocd, /dev/shm/audiocd, LMS cache); without them only dir.
 sub _candidates {
 	my ($self) = @_;
 	my %seen;
 	return grep { defined && length && !$seen{$_}++ } @{ $self->{candidates} || [] }, $self->{dir};
 }
 
-# Prvi kandidat koji je upisiv i ima bar $need slobodnih bajtova (df nepoznat: upozorenje, prihvata se).
+# The first candidate that is writable and has at least $need free bytes (df unknown: warning, accepted).
 sub _pick_dir {
 	my ($self, $need) = @_;
 	for my $d ($self->_candidates) {
@@ -147,7 +147,7 @@ sub _pick_dir {
 	return undef;
 }
 
-# Brise kes svih drugih diskova u folderu $dir (podrazumevano tekuci; cuva se samo trenutni).
+# Deletes the cache of all other discs in folder $dir (the current one by default; only the current disc is kept).
 sub _remove_others {
 	my ($self, $keep, $dir) = @_;
 	$dir //= $self->{dir};
@@ -162,7 +162,7 @@ sub _remove_others {
 	return;
 }
 
-# Gotove pesme koje su vec u folderu (npr. posle restarta plugina); ostaci .part se brisu.
+# Finished tracks already in the folder (for example after a plugin restart); .part leftovers are deleted.
 sub _scan_existing {
 	my ($self) = @_;
 	my $d = $self->_disc_dir($self->{discid});
@@ -178,9 +178,9 @@ sub _scan_existing {
 	return;
 }
 
-# start($disc, $toc, $first_track[, resume => 1]): redosled first..last, pa 1..first-1; gotove pesme se
-# preskacu. Eksplicitan start (Play, ensure) ponavlja i ranije neuspele pesme; resume (isti disk ponovo
-# ubacen, State::_resume_cache) izvlaci samo nedostajuce: nikad pokusane i prekinute izbacivanjem.
+# start($disc, $toc, $first_track[, resume => 1]): order first..last, then 1..first-1; finished tracks are
+# skipped. An explicit start (Play, ensure) also retries earlier failed tracks; resume (same disc inserted
+# again, State::_resume_cache) extracts only the missing ones: never tried and interrupted by eject.
 sub start {
 	my ($self, $disc, $toc, $first, %o) = @_;
 	my $id = ref $disc eq 'HASH' ? $disc->{discid} : undef;
@@ -196,7 +196,7 @@ sub start {
 		$self->{done}   = {};
 		$self->{discid} = undef;
 		$self->{tracks} = [];
-		$self->_remove_others($id, $_) for $self->_candidates;    # stari disk oslobadja mesto pre provere
+		$self->_remove_others($id, $_) for $self->_candidates;    # the old disc frees space before the check
 		my $need = needed_bytes($toc);
 		my $dir = $self->_pick_dir($need);
 		unless (defined $dir) {
@@ -212,7 +212,7 @@ sub start {
 	}
 	$self->{disc}   = $disc;
 	$self->{lengths} = Plugins::AudioCD::DiscId::track_lengths($toc);
-	# iza pesme je data pesma (enhanced CD): razmak sesija se ne racuna svuda isto, duzina se ne proverava
+	# after the track there is a data track (enhanced CD): the session gap is not computed the same everywhere, the length is not checked
 	my @t = sort { $a->{n} <=> $b->{n} } @{ $toc->{tracks} };
 	$self->{no_length} = { map { $t[$_]{n} => 1 } grep { $t[ $_ + 1 ]{data} } 0 .. $#t - 1 };
 	$self->{failed} = {} unless $o{resume};
@@ -228,7 +228,7 @@ sub start {
 	return 1;
 }
 
-# Red izvlacenja od pesme $first: do kraja, pa od pocetka; direktno pustanje: samo ta pesma.
+# Extraction order from track $first: to the end, then from the start; direct play: only that track.
 sub _order {
 	my ($self, $first, $cur) = @_;
 	my @t = @{ $self->{tracks} };
@@ -236,8 +236,8 @@ sub _order {
 	return [ grep { !$self->{done}{$_} && !$self->{failed}{$_} && $_ != $cur } @o ];
 }
 
-# Plejer $key sada trazi pesmu $n. Tekuca pesma koju vise niko ne slusa niti ceka se prekida (skok na
-# drugu pesmu ne sme da ceka njen kraj); ako je nekome potrebna, $n ide prva posle nje.
+# Player $key now wants track $n. The current track that nobody listens to or waits for anymore is interrupted (a jump to
+# another track must not wait for its end); if someone needs it, $n goes first after it.
 sub demand {
 	my ($self, $n, $key) = @_;
 	return if $self->{done}{$n} || $self->{failed}{$n} || !grep { $_ == $n } @{ $self->{tracks} };
@@ -261,7 +261,7 @@ sub demand {
 	return;
 }
 
-# Da li tekucu pesmu cita ili ceka neki plejer osim $key.
+# Whether some player other than $key reads or waits for the current track.
 sub _needed {
 	my ($self, $rec, $key) = @_;
 	for my $r (@{ $rec->{readers} || [] }) {
@@ -275,7 +275,7 @@ sub _needed {
 	return 0;
 }
 
-# Plejer $key cita rastuci fajl pesme (ProtocolHandler::Growing); slaba referenca, zatvoren se ne racuna.
+# Player $key reads the growing file of the track (ProtocolHandler::Growing); weak reference, a closed one does not count.
 sub add_reader {
 	my ($rec, $key, $fh) = @_;
 	my $r = { key => $key, fh => $fh };
@@ -284,7 +284,7 @@ sub add_reader {
 	return;
 }
 
-# Direktno pustanje: pesma iza $n, ako jos treba da se izvuce (za prelaz bez pauze); inace undef.
+# Direct play: the track after $n, if it still needs to be extracted (for a transition without a pause); otherwise undef.
 sub next_wanted {
 	my ($self, $n) = @_;
 	return undef unless $self->direct;
@@ -305,7 +305,7 @@ sub prioritize {
 	return;
 }
 
-# path($discid, $n) -> putanja gotove pesme ili undef (dok traje .part, ili disk nije u kesu)
+# path($discid, $n) -> path of the finished track or undef (while .part is in progress, or the disc is not in the cache)
 sub path {
 	my ($self, $discid, $n) = @_;
 	return undef unless defined $discid && defined $self->{discid} && $discid eq $self->{discid};
@@ -324,8 +324,8 @@ sub busy {
 	return ($self->{current} || @{ $self->{queue} }) ? 1 : 0;
 }
 
-# Da li disk $id ima pesme koje nedostaju a izvlacenje je stalo (izbacen disk, ponovo ubacen)?
-# Neuspele pesme se ne racunaju: ponavljaju se samo na eksplicitan Play/ensure.
+# Does disc $id have missing tracks while extraction has stopped (disc ejected, inserted again)?
+# Failed tracks do not count: they are retried only on an explicit Play/ensure.
 sub resumable {
 	my ($self, $id) = @_;
 	return 0 unless defined $id && defined $self->{discid} && $id eq $self->{discid};
@@ -333,8 +333,8 @@ sub resumable {
 	return (grep { !$self->{done}{$_} && !$self->{failed}{$_} } @{ $self->{tracks} }) ? 1 : 0;
 }
 
-# Disk izvadjen: pesme koje su pukle (najcesce bas zato sto je disk izvadjen) vise se ne vode kao
-# neuspele, pa ih nastavak posle ponovnog ubacivanja izvlaci.
+# Disc removed: tracks that failed (most often exactly because the disc was removed) are no longer counted as
+# failed, so resuming after the disc is inserted again extracts them.
 sub forget_failed {
 	my ($self) = @_;
 	return unless %{ $self->{failed} };
@@ -345,9 +345,9 @@ sub forget_failed {
 
 sub discid { $_[0]{discid} }
 sub dir    { $_[0]{dir} }
-sub last_error { $_[0]{last_error} }    # posle neuspelog start-a: { error => 'cache_no_space', needed }
+sub last_error { $_[0]{last_error} }    # after a failed start: { error => 'cache_no_space', needed }
 
-# Prekida tekucu pesmu (brise .part) i prazni red; gotove pesme ostaju.
+# Interrupts the current track (deletes .part) and empties the queue; finished tracks stay.
 sub stop {
 	my ($self) = @_;
 	my $had = $self->busy;
@@ -362,7 +362,7 @@ sub stop {
 	return;
 }
 
-# Zaustavlja i brise folder diska.
+# Stops and deletes the disc folder.
 sub clear {
 	my ($self) = @_;
 	$self->stop;
@@ -376,8 +376,8 @@ sub clear {
 	return;
 }
 
-# Deo tekuce pesme koji je izvucen (0..0.99), po velicini .part: kompresija se procenjuje iz gotovih
-# pesama istog diska, a dok ih nema 0.65. Procena se menja, pa vrednost samo raste.
+# Part of the current track that is extracted (0..0.99), by .part size: the compression is estimated from finished
+# tracks of the same disc, and 0.65 while there are none. The estimate changes, so the value only grows.
 sub _current_part {
 	my ($self) = @_;
 	my $rec = $self->{current} or return 0;
@@ -396,7 +396,7 @@ sub _current_part {
 	return $rec->{shown} // 0;
 }
 
-# Procenat diska po trajanju pesama, ukljucujuci deo tekuce.
+# Disc percentage by track duration, including part of the current one.
 sub _percent {
 	my ($self) = @_;
 	my $len = $self->{lengths} || {};
@@ -424,10 +424,10 @@ sub status {
 	};
 }
 
-# ---------- cekanje na pesmu (za ProtocolHandler::getNextTrack) ----------
+# ---------- waiting for a track (for ProtocolHandler::getNextTrack) ----------
 
 # waiter(key => $player_id, discid => ..., n => ...[, now => sub, wait_max, hard_max]) -> $w
-# Po kljucu vazi samo poslednji cekac: noviji gasi starije (preskakanje pesama).
+# Per key only the last waiter applies: a newer one stops older ones (skipping tracks).
 sub waiter {
 	my ($self, %a) = @_;
 	my $now = $a{now} || \&Time::HiRes::time;
@@ -446,13 +446,13 @@ sub waiter {
 		deadline => $t0 + $wm,
 		hard     => $t0 + $hm,
 		size     => -1,
-		ensure   => $a{ensure},              # sub($discid, $n) -> ($ok, $err): pokreni kes (State::request_cache)
-		early    => $a{early},               # bajtova u .part za rano pustanje; undef = cekaj celu pesmu
+		ensure   => $a{ensure},              # sub($discid, $n) -> ($ok, $err): start the cache (State::request_cache)
+		early    => $a{early},               # bytes in .part for early play; undef = wait for the whole track
 		retry_to => $t0 + ENSURE_RETRY,
 	}, 'Plugins::AudioCD::Cache::Waiter';
 }
 
-# Velicina .part tekuce pesme $n (undef ako se $n trenutno ne izvlaci).
+# Size of the .part of the current track $n (undef if $n is not being extracted right now).
 sub part_size {
 	my ($self, $n) = @_;
 	my $c = $self->{current};
@@ -460,14 +460,14 @@ sub part_size {
 	return -s $c->{part} || 0;
 }
 
-# Trajanje pesme iz TOC-a (s), tacno na sektor.
+# Track duration from the TOC (s), exact to the sector.
 sub track_secs {
 	my ($self, $discid, $n) = @_;
 	return undef unless defined $discid && defined $self->{discid} && $discid eq $self->{discid};
 	return $self->{lengths} ? $self->{lengths}{$n} : undef;
 }
 
-# Najmanja velicina .part za rano pustanje (procena za flac -0); undef = rano pustanje iskljuceno.
+# Minimum .part size for early play (estimate for flac -0); undef = early play off.
 sub early_bytes {
 	my ($self) = @_;
 	return undef unless _val($self->{early}) || $self->direct;
@@ -476,15 +476,15 @@ sub early_bytes {
 	return int(($self->direct ? EARLY_DIRECT : EARLY_SECS) * ($self->_secure ? 2 : 1) * BYTES_PER_SEC * 0.65);
 }
 
-# Pesma koja se upravo izvlaci: zapis { part, state } ili undef. state: 'part' (raste), 'done'
-# (gotova; .part je preimenovan, otvoren fajl ostaje isti) ili 'gone' (prekinuta ili neuspela).
+# Track being extracted right now: record { part, state } or undef. state: 'part' (growing), 'done'
+# (finished; .part is renamed, the open file stays the same) or 'gone' (interrupted or failed).
 sub growing {
 	my ($self, $discid, $n) = @_;
 	return undef unless defined $discid && defined $self->{discid} && $discid eq $self->{discid};
 	return defined $self->part_size($n) ? $self->{current} : undef;
 }
 
-# ---------- izvlacenje ----------
+# ---------- extraction ----------
 
 sub _clean { my ($v) = @_; $v =~ s/[\r\n]+/ /g; return $v }
 
@@ -550,7 +550,7 @@ sub _spawn {
 	return;
 }
 
-# Trajanje iz FLAC zaglavlja (s) ili undef ako nije FLAC / nepoznato.
+# Duration from the FLAC header (s) or undef if it is not FLAC / unknown.
 sub _flac_secs {
 	my ($f) = @_;
 	open my $fh, '<:raw', $f or return undef;
@@ -563,7 +563,7 @@ sub _flac_secs {
 	return $rate && $samples ? $samples / $rate : undef;
 }
 
-# Izvucena pesma mora da bude duga kao u TOC-u diska kome kes pripada (TOC je zaokruzen na sekundu).
+# An extracted track must be as long as in the TOC of the disc the cache belongs to (the TOC is rounded to the second).
 sub _length_ok {
 	my ($self, $rec) = @_;
 	return 1 if $self->{no_length} && $self->{no_length}{ $rec->{n} };
@@ -619,9 +619,9 @@ sub _on_exit {
 	return;
 }
 
-# ---------- talasni oblik ----------
+# ---------- waveform ----------
 
-# wave($discid, $n) -> { points, peak, rms } ili undef dok nije izracunat
+# wave($discid, $n) -> { points, peak, rms } or undef until it is computed
 sub wave {
 	my ($self, $discid, $n) = @_;
 	return undef unless defined $discid && defined $self->{discid} && $discid eq $self->{discid};
@@ -629,7 +629,7 @@ sub wave {
 	return Plugins::AudioCD::Wave::read_file($self->_wave_file($n));
 }
 
-# Pesma koja se upravo pusta ide prva u red za racunanje.
+# The track being played right now goes first in the computation queue.
 sub wave_first {
 	my ($self, $n) = @_;
 	my @q = @{ $self->{wave_queue} };
@@ -648,7 +648,7 @@ sub _wave_add {
 	return;
 }
 
-# Jedan proces u isto vreme; drajv ne koristi, pa ne ulazi u busy().
+# One process at a time; it does not use the drive, so it does not count in busy().
 sub _wave_pump {
 	my ($self) = @_;
 	while (!$self->{wave_job} && @{ $self->{wave_queue} }) {
@@ -713,9 +713,9 @@ package Plugins::AudioCD::Cache::Waiter;
 use strict;
 use warnings;
 
-# poll($active) -> ('stop') | ('ready', $path) | ('early') | ('fail', $razlog) | ('wait')
-#   stop: cekac je zastareo (noviji za isti plejer, ili LMS vise ne ceka ovu pesmu); bez callback-a
-#   wait: pesma je na redu (Cache::demand); rok se produzava dok .part raste (najvise hard_max)
+# poll($active) -> ('stop') | ('ready', $path) | ('early') | ('fail', $reason) | ('wait')
+#   stop: the waiter is stale (a newer one for the same player, or LMS no longer waits for this track); no callback
+#   wait: the track is queued (Cache::demand); the deadline is extended while .part grows (at most hard_max)
 sub poll {
 	my ($self, $active) = @_;
 	my $c = $self->{cache};
@@ -727,7 +727,7 @@ sub poll {
 	return @r;
 }
 
-# Direktno pustanje: posle trazene pesme izvlaci se jos samo sledeca.
+# Direct play: after the requested track only the next one is extracted.
 sub _ahead {
 	my ($self) = @_;
 	my $c = $self->{cache};
@@ -743,8 +743,8 @@ sub _poll {
 	my $c = $self->{cache};
 	my ($discid, $n) = @$self{qw(discid n)};
 	if (defined(my $p = $c->path($discid, $n))) { return ('ready', $p) }
-	# Kes ne izvlaci ovaj disk (pesma dodata mimo Play-a): pokreni ga jednom; zauzet drajv
-	# (cd-info, proces koji umire) ili disk koji se jos cita se ponavljaju do ENSURE_RETRY s.
+	# The cache is not extracting this disc (track added outside Play): start it once; a busy drive
+	# (cd-info, a process that is dying) or a disc still being read are retried for up to ENSURE_RETRY s.
 	my $extracting = defined $c->discid && defined $discid && $c->discid eq $discid && $c->busy;
 	if ($self->{ensure} && !$self->{ensured} && !$extracting) {
 		my ($ok, $err) = eval { $self->{ensure}->($discid, $n) };
@@ -757,12 +757,12 @@ sub _poll {
 			my $e = ref $err eq 'HASH' ? ($err->{error} // 'failed') : "$err";
 			my $retry = $e eq 'not_ready' || ($e eq 'drive_busy' && ($err->{busy} // '') =~ /^(?:lookup|process)\z/);
 			return ('wait') if $retry && $self->{now}->() < $self->{retry_to};
-			return ('fail', "kes nije pokrenut: $e");
+			return ('fail', "cache not started: $e");
 		}
 	}
-	return ('fail', 'disk nije u kesu') unless defined $c->discid && defined $discid && $c->discid eq $discid;
-	return ('fail', 'izvlacenje pesme nije uspelo') if $c->{failed}{$n};
-	return ('fail', 'kes ne izvlaci pesme') unless $c->busy;
+	return ('fail', 'disc not in cache') unless defined $c->discid && defined $discid && $c->discid eq $discid;
+	return ('fail', 'track extraction failed') if $c->{failed}{$n};
+	return ('fail', 'cache is not extracting tracks') unless $c->busy;
 	$c->demand($n, $self->{key});
 	my $now  = $self->{now}->();
 	my $size = $c->part_size($n);
@@ -772,7 +772,7 @@ sub _poll {
 		$self->{deadline} = $now + $self->{wait_max};
 		$self->{deadline} = $self->{hard} if $self->{deadline} > $self->{hard};
 	}
-	return ('fail', 'isteklo cekanje') if $now >= $self->{deadline};
+	return ('fail', 'wait timed out') if $now >= $self->{deadline};
 	return ('wait');
 }
 

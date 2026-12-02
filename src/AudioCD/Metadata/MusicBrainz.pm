@@ -1,13 +1,13 @@
 package Plugins::AudioCD::Metadata::MusicBrainz;
 
-# Parsiranje MusicBrainz discid odgovora u normalizovan oblik diska. Cist Perl, bez Slim zavisnosti.
-# HTTP radi Lookup; ovde su samo URL-ovi i parsiranje.
+# Parsing of the MusicBrainz discid answer into a normalized disc shape. Pure Perl, no Slim dependencies.
+# Lookup does the HTTP; here there are only URLs and parsing.
 #
-# Normalizovan disk:
+# Normalized disc:
 #   { discid, cddbid, source => 'musicbrainz', release_id, release_group_id, artist,
 #     album_artist_id, album, year, disc_number, disc_total, compilation => 0|1,
 #     tracks => [ { n, title, artist, artist_id, recording_id, length } ], cover_url }
-# `length` i `cddbid` popunjava Lookup iz TOC-a; `cover_url` takodje Lookup (vidi cover_urls).
+# `length` and `cddbid` are filled in by Lookup from the TOC; `cover_url` also by Lookup (see cover_urls).
 
 use strict;
 use warnings;
@@ -19,7 +19,7 @@ use constant VARIOUS_ARTISTS => '89ad4ac3-39f7-470e-963a-56509c546377';
 use constant MB_BASE         => 'https://musicbrainz.org/ws/2';
 use constant CAA_BASE        => 'https://coverartarchive.org';
 
-# Napomena: "media" nije dozvoljen inc za discid resurs (API vraca 400); medije vraca podrazumevano.
+# Note: "media" is not an allowed inc for the discid resource (the API returns 400); media are returned by default.
 use constant DISCID_INC => 'recordings+artist-credits+release-groups+labels';
 
 sub _esc {
@@ -28,7 +28,7 @@ sub _esc {
 	return $s;
 }
 
-# $toc_string je MusicBrainz toc ("1 9 194526 150 ..."); razmaci postaju '+'.
+# $toc_string is the MusicBrainz toc ("1 9 194526 150 ..."); spaces become '+'.
 sub discid_url {
 	my ($discid, $toc_string) = @_;
 	my $url = MB_BASE . '/discid/' . _esc($discid);
@@ -42,7 +42,7 @@ sub discid_url {
 	return $url . '?' . join('&', @q);
 }
 
-# "Ime" + joinphrase za svaki deo kredita.
+# "Name" + joinphrase for each part of the credit.
 sub _credit_name {
 	my ($credit) = @_;
 	return '' unless ref $credit eq 'ARRAY';
@@ -128,7 +128,7 @@ sub _normalize {
 	};
 }
 
-# Vraca \@kandidata; nikad ne umire (los JSON, 404 telo, nepoznat oblik -> []).
+# Returns \@candidates; never dies (bad JSON, 404 body, unknown shape -> []).
 sub parse_releases {
 	my ($json_text, $discid, $track_count) = @_;
 
@@ -162,8 +162,8 @@ sub parse_releases {
 	return \@out;
 }
 
-# Tacan pogodak: odgovor sadrzi medij ciji discs[].id je nas disc ID (a ne samo priblizan pogodak po TOC-u).
-# Lookup ovim prepoznaje "fuzzy" rezultat. Nikad ne umire.
+# Exact match: the answer contains a medium whose discs[].id is our disc ID (and not just an approximate match by TOC).
+# Lookup uses this to recognize a "fuzzy" result. Never dies.
 sub has_exact_match {
 	my ($json_text, $discid) = @_;
 	return 0 unless defined $discid;
@@ -179,7 +179,7 @@ sub has_exact_match {
 	return 0;
 }
 
-# (release front, release-group front) -- Lookup probava redom.
+# (release front, release-group front) - Lookup tries them in order.
 sub cover_urls {
 	my ($candidate) = @_;
 	my @urls;

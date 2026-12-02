@@ -1,5 +1,5 @@
 [Unit]
-Description=AudioCD: obavesti Lyrion o promeni diska u %I
+Description=AudioCD: notify Lyrion of a disc change in %I
 
 [Service]
 Type=oneshot
