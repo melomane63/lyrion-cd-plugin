@@ -19,6 +19,7 @@ our %DEFAULTS = (
 	quietDrive           => 0,
 	quietSpeed           => 8,
 	driveOffset          => '',
+	driveOffsetAuto      => {},        # AccurateRip list lookup for the current drive (DriveOffset::result)
 	autoLoad             => 1,
 	onInsert             => 'none',    # none | play | rip (zamenjuje stari autoRip)
 	autoPlayPlayer       => '',        # ID plejera za onInsert = play

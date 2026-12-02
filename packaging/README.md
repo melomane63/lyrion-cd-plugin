@@ -49,7 +49,7 @@ Lyrion: Podešavanja, Dodaci, **AudioCD**.
 | Profil | uravnotežen | profil snimanja |
 | Tihi drajv | isključeno | smanji brzinu čitanja |
 | Brzina tihog drajva | 8 | brzina (x) kad je tihi drajv uključen |
-| Offset drajva | (prazno) | korekcija čitanja za AccurateRip; nađi ga sa `cyanrip -f` (treba disk koji je u AccurateRip bazi) |
+| Offset drajva | (prazno) | korekcija čitanja za AccurateRip; prazno = ofset iz AccurateRip liste drajvova (traži se automatski), upisan broj ima prednost |
 | Automatski učitaj disk | uključeno | čitaj podatke čim se disk ubaci |
 | Kad se ubaci CD | ništa | ništa / pusti na izabranom plejeru / ripuj |
 | Plejer za automatsko puštanje | - | plejer koji već svira se ne prekida |
@@ -74,13 +74,13 @@ Pritisnite **Rip** na stranici plugina (ili u Material-u). Album se snima `cyanr
 
 Posle snimanja svaka pesma se proverava u bazi **AccurateRip**, koja čuva kontrolne zbirove istog diska koji su snimili drugi ljudi. Poklapanje znači da je snimak bit po bit isti kao njihov. „Nije nađeno” znači samo da to izdanje još niko nije prijavio; to nije greška.
 
-**Ofset drajva.** Svaki model drajva čita zvuk nekoliko semplova ranije ili kasnije. AccurateRip može da potvrdi snimak tek kad je taj ofset ispravljen, pa ga jednom upišite u podešavanja (**Drive offset**). Da biste ga našli, ubacite neki poznat komercijalni CD (koji je u AccurateRip-u), zaustavite reprodukciju sa diska u Lyrionu i na serveru pokrenite:
+**Ofset drajva.** Svaki model drajva čita zvuk nekoliko semplova ranije ili kasnije. AccurateRip može da potvrdi snimak tek kad je taj ofset ispravljen, pa plugin sam traži drajv u [AccurateRip listi ofseta](http://www.accuraterip.com/driveoffsets.htm) (proizvođač i model kako ih drajv prijavljuje, jednom po drajvu) i koristi taj ofset dok je podešavanje prazno; u podešavanjima (**Drive offset**) piše koji je drajv i koji ofset je nađen. Upisan broj, uključujući 0, ima prednost. Ako drajva nema u listi, ubacite neki poznat komercijalni CD (koji je u AccurateRip-u), zaustavite reprodukciju sa diska u Lyrionu i na serveru pokrenite:
 
 ```bash
 sudo cyanrip -d /dev/cdrom -f
 ```
 
-`cyanrip` pročita nekoliko pesama, uporedi ih sa AccurateRip-om i ispiše ofset (na primer `+6`); taj broj upišite u podešavanja. Drajv možete potražiti i u [AccurateRip listi ofseta](http://www.accuraterip.com/driveoffsets.htm). Ako posle snimanja AccurateRip nađe disk, a nijedna pesma se ne poklopi, plugin to javi: ofset nedostaje ili je pogrešan.
+`cyanrip` pročita nekoliko pesama, uporedi ih sa AccurateRip-om i ispiše ofset (na primer `+6`); taj broj upišite u podešavanja. Ako posle snimanja AccurateRip nađe disk, a nijedna pesma se ne poklopi, plugin to javi: ofset nedostaje ili je pogrešan.
 
 Gotovi snimci idu u folder za snimke (ispod). **Premesti u biblioteku** zatim stavlja album gde izaberete, a Lyrion skenira samo taj folder.
 

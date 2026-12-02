@@ -496,6 +496,18 @@ sub loaded {
 	is($a->{eject_after}, 0, 'rip: eject 0');
 	ok(!defined $a->{cover_src}, 'rip: bez omota');
 
+	# empty setting: the offset that the AccurateRip drive list gave for this drive
+	my $auto = { key => 'ASUS|SDRW-08U7M-U', found => 1, offset => 6 };
+	$w = loaded(prefs => { driveOffsetAuto => $auto });
+	($ok, $err) = $w->{state}->request_rip;
+	is($w->{ripper}{enq}[0]{offset}, 6, 'rip: empty offset setting uses the AccurateRip list');
+	$w = loaded(prefs => { driveOffset => '0', driveOffsetAuto => $auto });
+	($ok, $err) = $w->{state}->request_rip;
+	is($w->{ripper}{enq}[0]{offset}, 0, 'rip: offset setting 0 wins over the list');
+	$w = loaded(prefs => { driveOffsetAuto => { key => 'X|Y', found => 0 } });
+	($ok, $err) = $w->{state}->request_rip;
+	ok(!defined $w->{ripper}{enq}[0]{offset}, 'rip: drive not in the list -> undef');
+
 	($ok, $err) = $w->{state}->request_rip(dir => 'relativno');
 	is($err->{error}, 'bad_args', 'rip: relativan folder odbijen');
 

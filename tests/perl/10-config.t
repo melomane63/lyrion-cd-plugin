@@ -77,7 +77,7 @@ is(Plugins::AudioCD::Config::rips_dir(undef, %opt), '/from/defaults', 'undef pre
 my %d = %Plugins::AudioCD::Config::DEFAULTS;
 is_deeply(\%d, {
 	device => '/dev/cdrom', profile => 'balanced', flacLevel => 5,
-	quietDrive => 0, quietSpeed => 8, driveOffset => '',
+	quietDrive => 0, quietSpeed => 8, driveOffset => '', driveOffsetAuto => {},
 	autoLoad => 1, onInsert => 'none', autoPlayPlayer => '', autoRipProfile => 'balanced',
 	ejectAfterRip => 0, notify => 1, polling => 1, secureCache => 0, earlyPlay => 1, directPlay => 0,
 	libraryDir => '', ripsDir => '', noRipWhileLocalPlays => 0,

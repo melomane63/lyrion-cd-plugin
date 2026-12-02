@@ -43,6 +43,7 @@ use warnings;
 use utf8;
 
 use Plugins::AudioCD::DiscId;
+use Plugins::AudioCD::DriveOffset;
 use Plugins::AudioCD::Library;
 use Plugins::AudioCD::Metadata::Lookup;
 use Plugins::AudioCD::Metadata::MusicBrainz;
@@ -776,8 +777,9 @@ sub request_rip {
 		$dir = $clean;
 	}
 	my $eject = defined $a{eject} && length $a{eject} ? ($a{eject} ? 1 : 0) : ($self->_pref('ejectAfterRip') ? 1 : 0);
-	my $offset = $self->_pref('driveOffset');
-	$offset = undef unless defined $offset && length $offset;
+	# empty setting: the offset AccurateRip lists for this drive (Plugin looks it up), else none
+	my ($offset, $offset_src) = Plugins::AudioCD::DriveOffset::offset_for($self->_pref('driveOffset'), $self->_pref('driveOffsetAuto'));
+	$self->_log(info => "rip: drive offset $offset ($offset_src)") if defined $offset;
 
 	if ($caching) {    # stop_cache: tek sada, kad je zahtev inace ispravan
 		eval { $self->{d}{cache}->stop; 1 } or $self->_log(warn => "cache: $@");

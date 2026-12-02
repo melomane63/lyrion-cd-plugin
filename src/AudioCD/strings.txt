@@ -315,8 +315,8 @@ PLUGIN_AUDIOCD_UI_ACCURIP_MISMATCH
 	SR	AccurateRip: potvrđeno {0} od {1} pesama, ostale se razlikuju
 
 PLUGIN_AUDIOCD_UI_NOTE_CHECK_OFFSET
-	EN	The disc is in the AccurateRip database but no track matched: the drive read offset is probably not set. Find it with "cyanrip -f" and enter it in Settings (Drive offset).
-	SR	Disk je u AccurateRip bazi, ali se nijedna pesma ne slaže: verovatno nije podešen ofset drajva. Nađite ga sa "cyanrip -f" i upišite u podešavanjima (Ofset drajva).
+	EN	The disc is in the AccurateRip database but no track matched: the drive read offset is probably wrong or not set. Find it with "cyanrip -f" and enter it in Settings (Drive offset).
+	SR	Disk je u AccurateRip bazi, ali se nijedna pesma ne slaže: verovatno je ofset drajva pogrešan ili nije podešen. Nađite ga sa "cyanrip -f" i upišite u podešavanjima (Ofset drajva).
 
 PLUGIN_AUDIOCD_UI_NOTE_NO_SPEED
 	EN	The drive cannot change its reading speed, so the rip ran at the default speed.
@@ -623,8 +623,20 @@ PLUGIN_AUDIOCD_SET_DRIVE_OFFSET
 	SR	Ofset drajva
 
 PLUGIN_AUDIOCD_SET_DRIVE_OFFSET_DESC
-	EN	Read offset in samples. Empty means 0. Find it with "cyanrip -f" (needs a disc that is in the AccurateRip database) or in the AccurateRip drive list. If AccurateRip finds the disc but no track matches, the offset is wrong or missing.
-	SR	Ofset čitanja u semplovima. Prazno znači 0. Nađite ga sa "cyanrip -f" (treba disk koji je u AccurateRip bazi) ili u AccurateRip listi drajvova. Ako AccurateRip nađe disk, a nijedna pesma se ne slaže, ofset je pogrešan ili nije podešen.
+	EN	Read offset in samples. Leave it empty to use the offset that the AccurateRip drive list gives for this drive (looked up automatically, once per drive). Enter a number, 0 included, to override it. If AccurateRip finds the disc but no track matches, the offset is wrong: find the right one with "cyanrip -f".
+	SR	Ofset čitanja u semplovima. Ostavite prazno da se koristi ofset koji AccurateRip lista drajvova daje za ovaj drajv (traži se automatski, jednom po drajvu). Upišite broj, uključujući 0, da biste ga zamenili. Ako AccurateRip nađe disk, a nijedna pesma se ne slaže, ofset je pogrešan: pravi nađite sa "cyanrip -f".
+
+PLUGIN_AUDIOCD_SET_DRIVE_OFFSET_FOUND
+	EN	%s: offset %s in the AccurateRip drive list (%s submissions, %s%% agree). Used while the field is empty.
+	SR	%s: ofset %s u AccurateRip listi drajvova (%s prijava, %s%% se slaže). Koristi se dok je polje prazno.
+
+PLUGIN_AUDIOCD_SET_DRIVE_OFFSET_UNKNOWN
+	EN	%s is not in the AccurateRip drive list, so rips use offset 0. Find the offset with "cyanrip -f" (needs a disc that is in the AccurateRip database) and enter it here.
+	SR	%s nije u AccurateRip listi drajvova, pa rip koristi ofset 0. Nađite ofset sa "cyanrip -f" (treba disk koji je u AccurateRip bazi) i upišite ga ovde.
+
+PLUGIN_AUDIOCD_SET_DRIVE_OFFSET_FAILED
+	EN	%s: the AccurateRip drive list could not be read yet, so rips use offset 0. It is tried again later.
+	SR	%s: AccurateRip lista drajvova još nije pročitana, pa rip koristi ofset 0. Pokušava se ponovo kasnije.
 
 PLUGIN_AUDIOCD_SET_AUTO_LOAD
 	EN	Read the disc automatically

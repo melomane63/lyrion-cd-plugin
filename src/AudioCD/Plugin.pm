@@ -39,6 +39,7 @@ use Slim::Utils::Unicode;
 use Plugins::AudioCD::Cache;
 use Plugins::AudioCD::Config;
 use Plugins::AudioCD::DriveClient;
+use Plugins::AudioCD::DriveOffset;
 use Plugins::AudioCD::Eject;
 use Plugins::AudioCD::Jobs;
 use Plugins::AudioCD::MaterialBridge;
@@ -56,6 +57,7 @@ use constant HELPER_POLL   => 2;     # s, polling drajva u pomocnom procesu (rez
 use constant SYNC_INTERVAL => 1;     # s, pauza pomocnika prati zauzet drajv (i odlozena provera)
 use constant START_DELAY   => 3;     # s, pokretanje pomocnika posle starta
 use constant HTTP_TIMEOUT  => 15;
+use constant OFFSET_TIMEOUT => 60;    # s, the AccurateRip drive list is about 1.7 MB
 use constant EJECT_DELAY   => 1.5;   # s, posle prekida posla pa izbacivanje
 use constant RUN_CMD_LIMIT => 10;    # s, cd-info se ubija posle ovoliko (= Lookup CDTEXT_TIMEOUT)
 use constant EJECT_TRIES   => 20;    # najvise toliko pokusaja (po EJECT_DELAY) da procesi oslobode drajv
@@ -192,6 +194,35 @@ sub _run_cmd {
 	$RUN_CMD{$pid} = $job;
 	_sync_drive();
 	_timer(RUN_CMD_LIMIT, sub { $job->kill if $job->is_running });
+	return;
+}
+
+# Drive offset from AccurateRip's drive list: looked up once per drive (vendor and model from sysfs),
+# kept in the driveOffsetAuto pref and used by rips while the Drive offset setting is empty.
+# Cheap when nothing is due (two small sysfs reads), so it runs at start, on a device change and on drive status.
+my $OFFSET_BUSY;
+sub _offset_lookup {
+	return if $OFFSET_BUSY;
+	my $id = Plugins::AudioCD::DriveOffset::drive_ident(_device()) or return;
+	return unless Plugins::AudioCD::DriveOffset::needs_lookup($prefs->get('driveOffsetAuto'), $id, time);
+	$OFFSET_BUSY = 1;
+	my $done = sub {
+		my ($html) = @_;
+		$OFFSET_BUSY = 0;
+		my $r = Plugins::AudioCD::DriveOffset::result($id, $html, time);
+		$prefs->set('driveOffsetAuto', $r);
+		if ($r->{found}) {
+			$log->info(sprintf('drive offset: %s %s is "%s" in the AccurateRip list: %+d (%d submissions, %s%% agree)',
+				$id->{vendor}, $id->{model}, $r->{drive}, $r->{offset}, $r->{submitted}, $r->{agree} // '?'));
+		}
+		elsif ($r->{failed}) { $log->warn('drive offset: AccurateRip drive list not available, trying again later') }
+		else { $log->info("drive offset: $id->{vendor} $id->{model} is not in the AccurateRip list") }
+	};
+	Slim::Networking::SimpleAsyncHTTP->new(
+		sub { my ($http) = @_; $done->(($http->code // 0) == 200 ? $http->content : undef) },
+		sub { $done->(undef) },
+		{ timeout => OFFSET_TIMEOUT },
+	)->get(Plugins::AudioCD::DriveOffset::URL, 'User-Agent' => $UA);
 	return;
 }
 
@@ -536,13 +567,17 @@ sub initPlugin {
 		spawn        => sub { Plugins::AudioCD::Jobs->spawn(@_) },
 		timer        => \&_timer,
 		cancel_timer => \&_cancel_timer,
-		on_status    => sub { eval { $STATE->on_drive_status(@_) if $STATE; 1 } or $log->error("drive status: $@") },
+		on_status    => sub {
+			eval { $STATE->on_drive_status(@_) if $STATE; 1 } or $log->error("drive status: $@");
+			eval { _offset_lookup(); 1 } or $log->error("drive offset: $@");
+		},
 		log          => sub { my ($lvl, $m) = @_; $lvl eq 'warn' ? $log->warn($m) : $log->info($m) },
 	);
 	$prefs->setChange(sub {
 		return unless $DRIVE;
 		$DRIVE->configure(dev => _device(), poll => ($prefs->get('polling') ? HELPER_POLL : 0));
 	}, 'polling', 'device');
+	$prefs->setChange(sub { $prefs->set('driveOffsetAuto', {}); _offset_lookup() }, 'device');
 	$DRIVE_START = _timer(START_DELAY, sub { $DRIVE->start if $DRIVE });
 	$SYNC = _timer(SYNC_INTERVAL, \&_sync_tick);
 

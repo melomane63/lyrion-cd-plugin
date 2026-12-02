@@ -83,7 +83,7 @@ sub validate {
 
 	my $off = $s->('driveOffset');
 	if ($off eq '') { $clean{driveOffset} = '' }
-	elsif ($off =~ /^-?\d{1,4}\z/ && abs($off) <= 3000) { $clean{driveOffset} = $off + 0 }
+	elsif ($off =~ /^[+-]?\d{1,4}\z/ && abs($off) <= 3000) { $clean{driveOffset} = $off + 0 }
 	else { $err{driveOffset} = 'PLUGIN_AUDIOCD_SET_ERR_DRIVE_OFFSET' }
 
 	# nestiklirana kucica se ne salje: odsustvo = 0
@@ -118,6 +118,20 @@ sub player_options {
 	@p = sort { lc $a->{label} cmp lc $b->{label} } @p;
 	push @p, { value => $saved, label => $saved } if defined $saved && length $saved && !grep { $_->{value} eq $saved } @p;
 	return [ { value => '', label => '-' }, @p ];
+}
+
+# offset_note($auto, $client) -> (placeholder for the empty field, line under it) from the AccurateRip lookup.
+sub offset_note {
+	my ($auto, $client) = @_;
+	return ('0', '') unless ref $auto eq 'HASH' && length($auto->{key} // '');
+	my $str = sub { $client ? Slim::Utils::Strings::clientString($client, $_[0]) : Slim::Utils::Strings::string($_[0]) };
+	my $drive = join ' ', grep { length } $auto->{vendor} // '', $auto->{model} // '';
+	if ($auto->{found}) {
+		my $off = sprintf('%+d', $auto->{offset});
+		return ($off, sprintf($str->('PLUGIN_AUDIOCD_SET_DRIVE_OFFSET_FOUND'), $drive, $off, $auto->{submitted} // '?', $auto->{agree} // '?'));
+	}
+	return ('0', sprintf($str->('PLUGIN_AUDIOCD_SET_DRIVE_OFFSET_FAILED'), $drive)) if $auto->{failed};
+	return ('0', sprintf($str->('PLUGIN_AUDIOCD_SET_DRIVE_OFFSET_UNKNOWN'), $drive));
 }
 
 # ---------- Slim::Web::Settings ----------
@@ -156,6 +170,7 @@ sub handler {
 	$params->{audiocdOnInsert} = on_insert_options($client);
 	$params->{audiocdPlayers} = player_options($view{autoPlayPlayer});
 	$params->{audiocdRipsDefault} = Plugins::AudioCD::Config::default_rips_dir();
+	@{$params}{qw(audiocdOffsetPlaceholder audiocdOffsetNote)} = offset_note($prefs->get('driveOffsetAuto'), $client);
 
 	# osnovni handler samo prikazuje: cuvanje je gore (bez saveSettings ne postavlja prefs iz forme)
 	delete $params->{saveSettings};

@@ -29,7 +29,8 @@
 	[% END %]
 
 	[% WRAPPER setting title="PLUGIN_AUDIOCD_SET_DRIVE_OFFSET" desc="PLUGIN_AUDIOCD_SET_DRIVE_OFFSET_DESC" %]
-		<input type="text" class="stdedit" name="pref_driveOffset" value="[% audiocd.driveOffset | html %]" size="8">
+		<input type="text" class="stdedit" name="pref_driveOffset" value="[% audiocd.driveOffset | html %]" size="8" placeholder="[% audiocdOffsetPlaceholder | html %]">
+		[% IF audiocdOffsetNote %]<div class="prefDesc">[% audiocdOffsetNote | html %]</div>[% END %]
 	[% END %]
 
 	[% WRAPPER setting title="PLUGIN_AUDIOCD_SET_AUTO_LOAD" desc="" %]

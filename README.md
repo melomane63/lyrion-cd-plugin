@@ -39,7 +39,7 @@ Requirements: Lyrion Music Server on Linux (Debian or Ubuntu; the one-command in
 
 ## Ripping in short
 
-Profiles `fast`, `balanced` (default) and `secure`; every rip is checked against AccurateRip. For AccurateRip to match, set your drive's read offset once in Settings (**Drive offset**). Find it with a well-known commercial CD in the drive (playback from the disc stopped):
+Profiles `fast`, `balanced` (default) and `secure`; every rip is checked against AccurateRip. For AccurateRip to match, the drive's read offset must be corrected. The plugin reads the drive's vendor and model and looks the offset up in the [AccurateRip drive list](http://www.accuraterip.com/driveoffsets.htm) by itself, once per drive; Settings (**Drive offset**) shows what it found. If your drive is not in the list, find the offset with a well-known commercial CD in the drive (playback from the disc stopped):
 
 ```bash
 sudo cyanrip -d /dev/cdrom -f

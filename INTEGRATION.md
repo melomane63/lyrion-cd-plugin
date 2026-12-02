@@ -124,7 +124,8 @@ Prefs `plugin.audiocd` (iz `Config::DEFAULTS`); sve se menja na stranici podesav
 | `profile` | `balanced` | `fast` (-P 0), `balanced`, `secure` (-P 3 -r 5) |
 | `flacLevel` | 5 | NE postoji u cyanrip-u: uvek max kompresija; vrednost se ignorise (nije u UI-ju) |
 | `quietDrive` / `quietSpeed` | 0 / 8 | smanjuje brzinu drajva (`-S`) pri ripu i pri izvlačenju za Play (cd-paranoia); drajv koji ne menja brzinu: rip se ponavlja bez `-S` |
-| `driveOffset` | prazno | cyanrip `-s`; prazno znaci `-s 0` |
+| `driveOffset` | prazno | cyanrip `-s`; prazno znaci ofset iz AccurateRip liste drajvova (`driveOffsetAuto`), a ako drajva nema u listi `-s 0` |
+| `driveOffsetAuto` | `{}` | interno: rezultat pretrage AccurateRip liste za trenutni drajv (DriveOffset.pm); ne prikazuje se kao polje |
 | `autoLoad` | 1 | procita disk cim se ubaci |
 | `onInsert` | `none` | `none` / `play` / `rip`; zamenjuje `autoRip` (ukljucen `autoRip` se prenosi kao `rip`) |
 | `autoPlayPlayer` | prazno | ID plejera za `onInsert` = `play`; pusta se samo stvarno ubacen disk i samo ako plejer ne svira |
@@ -142,8 +143,11 @@ Prefs `plugin.audiocd` (iz `Config::DEFAULTS`); sve se menja na stranici podesav
 **Ofset citanja drajva (`driveOffset`)**. Bez ispravnog ofseta AccurateRip daje "mismatch" na svim pesmama iako je
 disk u bazi (rip se tada u istoriji oznaci `check_offset`). Izmereno: ASUS SDRW-08U7M-U, firmware A112 = **+6**
 (`cyanrip -f` dao `Drive offset of +6 found (confidence: 9)`, isto kao AccurateRip lista drajvova; rip sa `-s 6` na
-drugom disku: AccurateRip v1 197, v2 200, tacno). Plugin ga NE upisuje sam. Preporuka: Audio$OS ili korisnik
-postavlja `driveOffset` (u Podesavanjima, "Ofset drajva"). Za drugi drajv ofset se nalazi sa pravim audio diskom koji
+drugom disku: AccurateRip v1 197, v2 200, tacno). Plugin sam procita proizvodjaca i model iz `/sys/block/srN/device/{vendor,model}`, jednom po drajvu preuzme
+http://www.accuraterip.com/driveoffsets.htm (oko 1.7 MB) i rezultat cuva u `driveOffsetAuto`; rip ga koristi dok je
+`driveOffset` prazan. Uzima se samo tacno poklapanje (proizvodjac+model, ili samo model ako svi takvi redovi imaju isti
+ofset). Drajv kog nema u listi se ponovo trazi posle 30 dana, neuspelo preuzimanje posle jednog dana. Audio$OS ne mora
+da postavlja `driveOffset`. Za drajv kog nema u listi ofset se nalazi sa pravim audio diskom koji
 je u AccurateRip bazi: `cyanrip -f` (opcija za trazenje ofseta; vidi `cyanrip -h`) ili lista drajvova na
 accuraterip.com.
 

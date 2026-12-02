@@ -49,7 +49,7 @@ Lyrion: Settings, Plugins, **AudioCD**.
 | Profile | balanced | ripping profile |
 | Quiet drive | off | lower the read speed |
 | Quiet drive speed | 8 | speed (x) when quiet drive is on |
-| Drive offset | (empty) | read offset correction for AccurateRip; find it with `cyanrip -f` (needs a disc that is in the AccurateRip database) |
+| Drive offset | (empty) | read offset correction for AccurateRip; empty = the offset from the AccurateRip drive list (looked up automatically), a number overrides it |
 | Load disc automatically | on | read metadata as soon as a disc is inserted |
 | When a CD is inserted | nothing | nothing / play on the selected player / rip |
 | Player for automatic playback | - | a player that is already playing is not interrupted |
@@ -74,13 +74,13 @@ Press **Rip** on the plugin page (or in Material). The album is ripped with `cya
 
 After the rip every track is checked against the **AccurateRip** database, which holds checksums of the same disc ripped by other people. A match means the rip is bit-identical to theirs. "Not found" only means nobody has submitted that pressing yet; it is not an error.
 
-**Drive offset.** Every drive model reads audio a few samples early or late. AccurateRip can only match when this read offset is corrected, so set it once in Settings (**Drive offset**). To find it, put in a well-known commercial CD (one that is in AccurateRip), stop playback from the disc in Lyrion, and run on the server:
+**Drive offset.** Every drive model reads audio a few samples early or late. AccurateRip can only match when this read offset is corrected, so the plugin looks the drive up in the [AccurateRip drive offset list](http://www.accuraterip.com/driveoffsets.htm) by itself (vendor and model as the drive reports them, once per drive) and uses that offset while the setting is empty; Settings (**Drive offset**) shows the drive and the offset found. Typing a number, 0 included, overrides it. If the drive is not in the list, put in a well-known commercial CD (one that is in AccurateRip), stop playback from the disc in Lyrion, and run on the server:
 
 ```bash
 sudo cyanrip -d /dev/cdrom -f
 ```
 
-`cyanrip` reads a few tracks, compares them with AccurateRip and prints the offset (for example `+6`); enter that number in Settings. You can also look the drive up in the [AccurateRip drive offset list](http://www.accuraterip.com/driveoffsets.htm). If after a rip the disc is found in AccurateRip but no track matches, the plugin says so: the offset is missing or wrong.
+`cyanrip` reads a few tracks, compares them with AccurateRip and prints the offset (for example `+6`); enter that number in Settings. If after a rip the disc is found in AccurateRip but no track matches, the plugin says so: the offset is missing or wrong.
 
 Finished rips land in the rips folder (below). **Move to library** then puts the album where you choose and Lyrion scans just that folder.
 
