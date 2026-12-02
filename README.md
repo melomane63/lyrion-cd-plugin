@@ -47,6 +47,6 @@ sudo cyanrip -d /dev/cdrom -f
 
 and enter the printed number (e.g. `+6`). More in the [full guide](packaging/README.en.md#ripping).
 
-Full guide: [packaging/README.en.md](packaging/README.en.md). Uputstvo na srpskom: [packaging/README.md](packaging/README.md).
+Full guide: [packaging/README.en.md](packaging/README.en.md). Guide in Serbian: [packaging/README.md](packaging/README.md).
 
 License: GPL-2.0.

@@ -1,7 +1,7 @@
 package Plugins::AudioCD::Tools;
 
-# Trazenje spoljnih alata (cyanrip, flac, ...). Cist Perl, bez Slim zavisnosti.
-# Redosled: /usr/bin, /bin, pa PATH. Neizvrsni fajlovi i direktorijumi se preskacu.
+# Finding external tools (cyanrip, flac, ...). Pure Perl, no Slim dependencies.
+# Order: /usr/bin, /bin, then PATH. Non-executable files and directories are skipped.
 
 use strict;
 use warnings;
@@ -37,10 +37,10 @@ sub find {
 	return undef;
 }
 
-# df_free($dir, df => $putanja, timeout => $s) -> slobodni bajtovi | undef (nepoznato)
-# df -Pk bez shell-a. Citanje ima rok (podrazumevano DF_TIMEOUT s): df na mrtvom mreznom mount-u
-# visi (i u D stanju, kad ga ni kill ne gasi), a poziva se iz LMS petlje. Posle roka se dete
-# ubija, cevi se zatvara bez cekanja na proces (bez waitpid koji bi blokirao) i vraca se undef.
+# df_free($dir, df => $path, timeout => $s) -> free bytes | undef (unknown)
+# df -Pk without a shell. Reading has a deadline (DF_TIMEOUT s by default): df on a dead network mount
+# hangs (even in D state, when not even kill stops it), and it is called from the LMS loop. After the deadline the child is
+# killed, the pipe is closed without waiting for the process (no waitpid that would block) and undef is returned.
 use constant DF_TIMEOUT => 5;
 
 sub df_free {
@@ -52,11 +52,11 @@ sub df_free {
 	my $pid = fork;
 	unless (defined $pid) { close $r; close $w; return undef }
 	if (!$pid) {
-		# dete nikad ne sme da izadje iz ovog bloka (u LMS-u bi nastavilo kao kopija servera)
+		# the child must never leave this block (in LMS it would continue as a copy of the server)
 		eval {
 			close $r;
 			untie *STDOUT if tied *STDOUT;
-			untie *STDERR if tied *STDERR;    # LMS vezuje STDERR za logger (tie bez OPEN)
+			untie *STDERR if tied *STDERR;    # LMS ties STDERR to the logger (tie without OPEN)
 			open(STDOUT, '>&', $w) or die;
 			open(STDERR, '>', '/dev/null');
 			local $ENV{LC_ALL} = 'C';
@@ -85,7 +85,7 @@ sub df_free {
 		waitpid($pid, POSIX::WNOHANG());
 		return undef;
 	}
-	waitpid($pid, 0);    # df je zatvorio izlaz, pa vec izlazi (ako ga EV nije vec pokupio)
+	waitpid($pid, 0);    # df has closed its output, so it is already exiting (if EV has not reaped it already)
 	my @lines = split /\n/, $out;
 	return undef unless @lines >= 2;
 	my @f = split ' ', $lines[1];
@@ -93,7 +93,7 @@ sub df_free {
 	return $f[3] * 1024;
 }
 
-# missing(@names) -> @names koji se ne nalaze
+# missing(@names) -> @names that are not found
 sub missing {
 	my (@names) = @_;
 	return grep { !defined find($_) } @names;

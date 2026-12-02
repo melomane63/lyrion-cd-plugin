@@ -16,7 +16,7 @@ my $disc = {
 		{ n => 4, title => 'Another Brick', artist => 'Gilmour',    length => 191 },
 	],
 };
-# pesma 3 je data pesma (enhanced CD) i ne ulazi u meni
+# track 3 is a data track (enhanced CD) and does not go into the menu
 my $toc = { tracks => [ { n => 1 }, { n => 2 }, { n => 3, data => 1 }, { n => 4 } ] };
 
 my $ready = { status => 'ready', discid => $id, metadata => $disc, toc => $toc, cover => 1,
@@ -37,81 +37,81 @@ sub feed {
 }
 sub names { return [ map { $_->{name} } @{ $_[0]{items} } ] }
 
-# ---------- nema diska ----------
+# ---------- no disc ----------
 for my $st ('empty', 'error') {
 	my $r = feed({ status => $st, discid => undef, metadata => undef });
-	is_deeply names($r), [ 'PLUGIN_AUDIOCD_UI_NO_DISC', 'PLUGIN_AUDIOCD_UI_LOAD_CD' ], "$st: 'Nema diska' + 'Ucitaj CD'";
-	is $r->{items}[0]{type}, 'text', "$st: prva stavka je tekst";
+	is_deeply names($r), [ 'PLUGIN_AUDIOCD_UI_NO_DISC', 'PLUGIN_AUDIOCD_UI_LOAD_CD' ], "$st: 'No disc' + 'Load CD'";
+	is $r->{items}[0]{type}, 'text', "$st: the first item is text";
 }
 {
 	@ran = ();
 	my $r = feed({ status => 'empty' });
 	my $load = $r->{items}[1];
-	is ref $load->{url}, 'CODE', 'Ucitaj CD je link sa akcijom';
+	is ref $load->{url}, 'CODE', 'Load CD is a link with an action';
 	my $sub;
 	$load->{url}->('CLIENT', sub { $sub = shift }, {});
-	is_deeply \@ran, [ [ 'audiocd', 'load' ] ], 'Ucitaj CD salje audiocd load';
-	is $sub->{items}[0]{type}, 'text', 'odgovor je tekst';
+	is_deeply \@ran, [ [ 'audiocd', 'load' ] ], 'Load CD sends audiocd load';
+	is $sub->{items}[0]{type}, 'text', 'the answer is text';
 }
-is_deeply names(feed({ status => 'reading' })), ['PLUGIN_AUDIOCD_UI_READING'], 'reading: samo poruka o citanju';
-is_deeply names(feed(undef)), [ 'PLUGIN_AUDIOCD_UI_NO_DISC', 'PLUGIN_AUDIOCD_UI_LOAD_CD' ], 'bez snapshot-a: kao prazno';
+is_deeply names(feed({ status => 'reading' })), ['PLUGIN_AUDIOCD_UI_READING'], 'reading: only the reading message';
+is_deeply names(feed(undef)), [ 'PLUGIN_AUDIOCD_UI_NO_DISC', 'PLUGIN_AUDIOCD_UI_LOAD_CD' ], 'without a snapshot: like empty';
 
-# ---------- ima disk ----------
+# ---------- has a disc ----------
 {
 	my $r = feed($ready);
-	is $r->{name}, 'PLUGIN_AUDIOCD', 'naslov korena: Audio CD';
+	is $r->{name}, 'PLUGIN_AUDIOCD', 'root title: Audio CD';
 	my @it = @{ $r->{items} };
-	is scalar(@it), 3, 'disk + rip + izbaci (nema "Pusti sve")';
+	is scalar(@it), 3, 'disc + rip + eject (no "Play all")';
 	my $d = $it[0];
-	is $d->{name}, 'Pink Floyd – The Wall', 'disk: Izvodjac - Album';
-	is $d->{type}, 'playlist', 'disk je playlist stavka (Material: zaglavlje dobija Play/Add)';
-	is $d->{line2}, 'PLUGIN_AUDIOCD_MENU_TRACKS(3)', 'podnaslov: broj pesama';
-	is $d->{image}, "plugins/AudioCD/cover/cd.$id.jpg", 'omot diska preko rute plugina';
-	is_deeply $d->{itemActions}{play}{command}, [ 'audiocd', 'play' ], 'Play diska ide preko audiocd play (kes)';
-	is_deeply $d->{itemActions}{play}{fixedParams}, { track => 1 }, 'Play diska od prve pesme';
-	is_deeply $d->{itemActions}{items}{command}, [ 'browselibrary', 'items' ], 'otvaranje diska: browselibrary items';
-	is_deeply $d->{itemActions}{items}{fixedParams}, { mode => 'audiocd', item_id => '0' }, 'otvaranje diska: prva stavka korena';
-	ok !exists $d->{itemActions}{add}, 'Add je podrazumevani (playlist add svih pesama stavke)';
-	ok !exists $d->{url}, 'disk nema url (ne dodaje se kao jedna pesma)';
+	is $d->{name}, 'Pink Floyd – The Wall', 'disc: Artist - Album';
+	is $d->{type}, 'playlist', 'the disc is a playlist item (Material: the header gets Play/Add)';
+	is $d->{line2}, 'PLUGIN_AUDIOCD_MENU_TRACKS(3)', 'subtitle: number of tracks';
+	is $d->{image}, "plugins/AudioCD/cover/cd.$id.jpg", 'disc cover via the plugin route';
+	is_deeply $d->{itemActions}{play}{command}, [ 'audiocd', 'play' ], 'Play of the disc goes via audiocd play (cache)';
+	is_deeply $d->{itemActions}{play}{fixedParams}, { track => 1 }, 'Play of the disc from the first track';
+	is_deeply $d->{itemActions}{items}{command}, [ 'browselibrary', 'items' ], 'opening the disc: browselibrary items';
+	is_deeply $d->{itemActions}{items}{fixedParams}, { mode => 'audiocd', item_id => '0' }, 'opening the disc: the first root item';
+	ok !exists $d->{itemActions}{add}, 'Add is the default (playlist add of all tracks of the item)';
+	ok !exists $d->{url}, 'the disc has no url (not added as one track)';
 
 	my @tr = @{ $d->{items} };
-	is scalar(@tr), 3, '3 audio pesme (data pesma se preskace)';
-	is_deeply [ map { $_->{url} } @tr ], [ "audiocd://$id/1", "audiocd://$id/2", "audiocd://$id/4" ], 'url pesama audiocd://<discid>/<n>';
+	is scalar(@tr), 3, '3 audio tracks (the data track is skipped)';
+	is_deeply [ map { $_->{url} } @tr ], [ "audiocd://$id/1", "audiocd://$id/2", "audiocd://$id/4" ], 'track url audiocd://<discid>/<n>';
 	is_deeply [ map { $_->{type} } @tr ], [ ('audio') x 3 ], 'type audio';
-	is $tr[0]{name}, '1. In the Flesh?', 'naziv pesme sa rednim brojem';
-	is $tr[0]{image}, "plugins/AudioCD/cover/cd.$id.jpg", 'omot pesme';
-	is $tr[1]{line2}, 'Pink Floyd', 'izvodjac diska kad pesma nema svog';
-	is $tr[2]{line2}, 'Gilmour', 'izvodjac pesme';
-	is $tr[0]{secs}, 199, 'trajanje';
+	is $tr[0]{name}, '1. In the Flesh?', 'track name with its number';
+	is $tr[0]{image}, "plugins/AudioCD/cover/cd.$id.jpg", 'track cover';
+	is $tr[1]{line2}, 'Pink Floyd', 'disc artist when the track has none';
+	is $tr[2]{line2}, 'Gilmour', 'track artist';
+	is $tr[0]{secs}, 199, 'duration';
 	my $pa = $tr[2]{itemActions}{play};
-	is_deeply $pa->{command}, [ 'audiocd', 'play' ], 'play pesme ide preko audiocd play (kes)';
-	is_deeply $pa->{fixedParams}, { track => 4 }, 'play pesme nosi redni broj';
-	is scalar(grep { ref $_->{url} } @it), 2, 'korenske akcije (rip, izbaci) su link-ovi sa akcijom';
+	is_deeply $pa->{command}, [ 'audiocd', 'play' ], 'play of a track goes via audiocd play (cache)';
+	is_deeply $pa->{fixedParams}, { track => 4 }, 'play of a track carries its number';
+	is scalar(grep { ref $_->{url} } @it), 2, 'root actions (rip, eject) are links with an action';
 
-	is $it[1]{name}, 'PLUGIN_AUDIOCD_MENU_RIP(PLUGIN_AUDIOCD_UI_PROFILE_SECURE)', 'Ripuj (<profil>)';
-	is $it[2]{name}, 'PLUGIN_AUDIOCD_UI_EJECT', 'Izbaci';
+	is $it[1]{name}, 'PLUGIN_AUDIOCD_MENU_RIP(PLUGIN_AUDIOCD_UI_PROFILE_SECURE)', 'Rip (<profile>)';
+	is $it[2]{name}, 'PLUGIN_AUDIOCD_UI_EJECT', 'Eject';
 
 	@ran = ();
 	my $out;
 	$it[1]{url}->('CLIENT', sub { $out = shift }, {});
-	is_deeply \@ran, [ [ 'audiocd', 'rip' ] ], 'Ripuj salje audiocd rip';
-	is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_UI_RIP_STARTED', 'poruka o pocetku ripa';
+	is_deeply \@ran, [ [ 'audiocd', 'rip' ] ], 'Rip sends audiocd rip';
+	is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_UI_RIP_STARTED', 'message about the rip start';
 	@ran = ();
 	$it[2]{url}->('CLIENT', sub { $out = shift }, {});
-	is_deeply \@ran, [ [ 'audiocd', 'eject' ] ], 'Izbaci salje audiocd eject';
-	is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_UI_EJECTING', 'poruka o izbacivanju';
+	is_deeply \@ran, [ [ 'audiocd', 'eject' ] ], 'Eject sends audiocd eject';
+	is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_UI_EJECTING', 'message about the eject';
 }
 
-# greska akcije se prikazuje kao tekst
+# an action error is shown as text
 {
 	my $r = feed($ready, run => sub { return (undef, { error => 'drive_busy' }) });
 	my $out;
 	$r->{items}[1]{url}->('CLIENT', sub { $out = shift }, {});
-	is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_ERR_DRIVE_BUSY', 'greska -> poruka za kod';
-	is $out->{items}[0]{type}, 'text', 'greska je tekst';
+	is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_ERR_DRIVE_BUSY', 'error -> message for the code';
+	is $out->{items}[0]{type}, 'text', 'the error is text';
 }
 
-# 1.0.1: greske pomocnog procesa za drajv (load ok:0) imaju svoju poruku u strings.txt
+# 1.0.1: errors of the drive helper process (load ok:0) have their own message in strings.txt
 {
 	open my $fh, '<:encoding(UTF-8)', 'lib/Plugins/AudioCD/strings.txt' or die $!;
 	my %have = map { /^(PLUGIN_AUDIOCD_\w+)\s*$/ ? ($1 => 1) : () } <$fh>;
@@ -120,29 +120,29 @@ is_deeply names(feed(undef)), [ 'PLUGIN_AUDIOCD_UI_NO_DISC', 'PLUGIN_AUDIOCD_UI_
 		my $r = feed($ready, %real, run => sub { return (undef, { error => $code }) });
 		my $out;
 		$r->{items}[1]{url}->('CLIENT', sub { $out = shift }, {});
-		is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_ERR_' . uc($code), "greska $code -> svoja poruka (ne ERR_UNKNOWN)";
+		is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_ERR_' . uc($code), "error $code -> its own message (not ERR_UNKNOWN)";
 	}
 }
 
-# stringovi koji ne postoje: greska -> ERR_UNKNOWN, profil -> sama vrednost
+# strings that do not exist: error -> ERR_UNKNOWN, profile -> the value itself
 {
 	my %miss = (string => sub { my ($tok, @a) = @_; return ($tok =~ /ERR_WEIRD|UI_PROFILE_/) ? undef : @a ? "$tok(" . join(",", @a) . ")" : $tok });
 	my $r = feed($ready, %miss, run => sub { return (undef, { error => 'weird' }) });
 	my $out;
 	$r->{items}[1]{url}->('CLIENT', sub { $out = shift }, {});
-	is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_ERR_UNKNOWN', 'nepoznat kod greske -> ERR_UNKNOWN';
-	is $r->{items}[1]{name}, "PLUGIN_AUDIOCD_MENU_RIP(secure)", "profil bez stringa: ispisuje se sama vrednost";
+	is $out->{items}[0]{name}, 'PLUGIN_AUDIOCD_ERR_UNKNOWN', 'unknown error code -> ERR_UNKNOWN';
+	is $r->{items}[1]{name}, "PLUGIN_AUDIOCD_MENU_RIP(secure)", "profile without a string: the value itself is shown";
 }
 
-# bez omota: genericki CD; bez izvodjaca/albuma: nepoznat album
+# no cover: generic CD; no artist/album: unknown album
 {
 	my $r = feed({ %$ready, cover => 0, cover_url => undef, metadata => { tracks => [ { n => 1, title => 'x' } ] }, toc => { tracks => [ { n => 1 } ] } });
-	is $r->{items}[0]{image}, 'plugins/AudioCD/cd-generic.png', 'nema omota -> genericki CD';
-	is $r->{items}[0]{items}[0]{image}, 'plugins/AudioCD/cd-generic.png', 'pesma: genericki CD';
-	is $r->{items}[0]{name}, 'PLUGIN_AUDIOCD_UI_UNTITLED', 'bez metapodataka: nepoznat album';
+	is $r->{items}[0]{image}, 'plugins/AudioCD/cd-generic.png', 'no cover -> generic CD';
+	is $r->{items}[0]{items}[0]{image}, 'plugins/AudioCD/cd-generic.png', 'track: generic CD';
+	is $r->{items}[0]{name}, 'PLUGIN_AUDIOCD_UI_UNTITLED', 'no metadata: unknown album';
 }
 
-# ---------- cvor za My Music ----------
+# ---------- node for My Music ----------
 {
 	my $n = Plugins::AudioCD::Menu::node(sub { 'FEED' });
 	is $n->{type}, 'link', 'node: link';

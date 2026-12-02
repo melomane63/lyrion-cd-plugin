@@ -1,7 +1,7 @@
 package Plugins::AudioCD::Naming;
 
-# Nazivi fajlova i foldera bezbedni za Windows/Sambu. Cist Perl, bez Slim zavisnosti.
-# Svi ulazi su Perl karakter stringovi; fs_bytes daje UTF-8 bajtove za fajl sistem.
+# File and folder names safe for Windows/Samba. Pure Perl, no Slim dependencies.
+# All inputs are Perl character strings; fs_bytes gives UTF-8 bytes for the file system.
 
 use strict;
 use warnings;
@@ -26,17 +26,17 @@ sub sanitize {
     $str = _trim($str);
     return 'Unknown' if $str eq '';
 
-    # Tacka na pocetku daje skriven folder/fajl (Samba, LMS skener ga preskace): svaka -> '_'
+    # A dot at the start gives a hidden folder/file (Samba, the LMS scanner skips it): each -> '_'
     $str =~ s/\A(\.+)/'_' x length $1/e;
 
-    # Rezervisano ime vazi i sa ekstenzijom: CON.txt -> CON_.txt
+    # A reserved name applies with an extension too: CON.txt -> CON_.txt
     if ($str =~ /\A([^.]*)(.*)\z/s && $RESERVED{ uc $1 }) {
         $str = $1 . '_' . $2;
     }
     return $str;
 }
 
-# Skida razmake i tacke sa kraja (Windows ih ne dozvoljava) i razmake sa pocetka.
+# Strips spaces and dots from the end (Windows does not allow them) and spaces from the start.
 sub _trim {
     my ($s) = @_;
     $s =~ s{\A\s+}{};
@@ -44,7 +44,7 @@ sub _trim {
     return $s;
 }
 
-# Najvise $limit bajtova UTF-8 (podrazumevano MAX_BYTES), sece se na granici znaka.
+# At most $limit UTF-8 bytes (MAX_BYTES by default), cut at a character boundary.
 sub _cut {
     my ($s, $limit) = @_;
     $limit = MAX_BYTES unless defined $limit;
@@ -62,7 +62,7 @@ sub _cut {
 
 sub _blen { return length(Encode::encode('UTF-8', $_[0])) }
 
-# Seci na limit i ponovo skida tacke/razmake sa kraja; prazno -> Unknown.
+# Cut to the limit and strip dots/spaces from the end again; empty -> Unknown.
 sub _fit {
     my ($s, $limit) = @_;
     $s = _trim(_cut($s, $limit));
@@ -75,7 +75,7 @@ sub album_dir {
     return join('/', $root, sanitize($artist), sanitize($disc->{album}));
 }
 
-# Ceo naziv fajla (sa "NN - " i ".flac") staje u MAX_BYTES bajtova.
+# The whole file name (with "NN - " and ".flac") fits in MAX_BYTES bytes.
 sub track_file {
     my ($disc, $track) = @_;
     my $nn  = sprintf('%02d - ', $track->{n} || 0);
@@ -104,7 +104,7 @@ sub disc_subdir {
     return 'Disc ' . ($disc->{disc_number} || 1);
 }
 
-# Dodaje " (N)" na poslednju komponentu; komponenta ostaje u MAX_BYTES bajtova.
+# Appends " (N)" to the last component; the component stays within MAX_BYTES bytes.
 sub unique_dir {
     my ($path, $exists_cb) = @_;
     return $path unless $exists_cb->($path);

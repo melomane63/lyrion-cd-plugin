@@ -1,8 +1,8 @@
 package Plugins::AudioCD::MaterialBridge;
 
-# Blok koji Material-ov custom.js koristi da ucita nasu skriptu. Cist Perl, bez Lyrion-a.
-# Blok Unified Music-a (i bilo koji drugi kod) u custom.js se nikad ne dira: menja se samo
-# tekst izmedju nasih markera.
+# Block that Material's custom.js uses to load our script. Pure Perl, no Lyrion.
+# The Unified Music block (and any other code) in custom.js is never touched: only the text
+# between our markers changes.
 
 use strict;
 use warnings;
@@ -21,9 +21,9 @@ $START
 $END
 END_BLOCK
 
-# Uklanja samo nas blok (sa zavrsnim novim redom); bez bloka tekst ostaje isti.
-# Tolerise \r\n. Ostatak (start bez kraja): uklanja se marker i, ako odmah iza njega stoji
-# nasa funkcija, ona do prvog "})();"; kod iza se ne dira (ni Unified Music blok).
+# Removes only our block (with its trailing newline); without the block the text stays the same.
+# Tolerates \r\n. Leftover (start without end): the marker is removed and, if our function stands right
+# after it, that function up to the first "})();"; code after it is not touched (nor the Unified Music block).
 sub remove_custom_js {
 	my ($text) = @_;
 
@@ -34,7 +34,7 @@ sub remove_custom_js {
 	return $text;
 }
 
-# Nas blok je na kraju teksta, tacno jednom (ponovljen poziv ne menja rezultat).
+# Our block is at the end of the text, exactly once (a repeated call does not change the result).
 sub merge_custom_js {
 	my ($text) = @_;
 
@@ -43,24 +43,24 @@ sub merge_custom_js {
 	return $text . $BLOCK;
 }
 
-# Upisuje nas blok u <prefs>/material-skin/custom.js (pravi folder ako treba); ne dira ostatak fajla.
-# Fajl se ne pise ako se tekst ne menja. Baca izuzetak pri gresci u I/O.
+# Writes our block into <prefs>/material-skin/custom.js (creates the folder if needed); does not touch the rest of the file.
+# The file is not written if the text does not change. Throws an exception on an I/O error.
 sub install {
 	my ($dir) = @_;
 
 	return _rewrite("$dir/custom.js", \&merge_custom_js, 1);
 }
 
-# Uklanja nas blok iz custom.js (fajl koji ne postoji se ne pravi).
+# Removes our block from custom.js (a file that does not exist is not created).
 sub uninstall {
 	my ($dir) = @_;
 
 	return _rewrite("$dir/custom.js", \&remove_custom_js, 0);
 }
 
-# Samo ENOENT znaci "nema fajla"; svaka druga greska citanja baca izuzetak (postojeci fajl se nikad
-# ne prepisuje ako nije procitan). Upis je atomski: privremeni fajl u istom folderu, pa rename;
-# pri gresci se privremeni fajl brise, original ostaje.
+# Only ENOENT means "no file"; any other read error throws an exception (an existing file is never
+# overwritten if it was not read). The write is atomic: a temp file in the same folder, then rename;
+# on error the temp file is deleted, the original stays.
 sub _rewrite {
 	my ($file, $fn, $create) = @_;
 

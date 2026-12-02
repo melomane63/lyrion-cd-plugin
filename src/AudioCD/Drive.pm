@@ -1,12 +1,12 @@
 package Plugins::AudioCD::Drive;
 
-# Status drajva, TOC i izbacivanje diska preko ioctl-a (cist Perl, bez Slim zavisnosti).
-# Koristi ga SAMO pomocni proces (DriveHelper.pm): ioctl na drajvu ume da blokira sekundama,
-# pa se nikad ne zove iz LMS procesa.
+# Drive status, TOC and disc eject over ioctl (pure Perl, no Slim dependencies).
+# Used ONLY by the helper process (DriveHelper.pm): an ioctl on the drive can block for seconds,
+# so it is never called from the LMS process.
 #
-# TOC: { first, last, leadout, tracks => [ { n, lba, data } ] }, LBA BEZ +150 ofseta.
-# Struktura cdrom_tocentry (x86_64, little-endian), 12 bajtova:
-#   C track, C adr:4|ctrl:4 (adr = donji nibl), C format, C pad, l addr (union msf/lba), C datamode, x3
+# TOC: { first, last, leadout, tracks => [ { n, lba, data } ] }, LBA WITHOUT the +150 offset.
+# Structure cdrom_tocentry (x86_64, little-endian), 12 bytes:
+#   C track, C adr:4|ctrl:4 (adr = low nibble), C format, C pad, l addr (union msf/lba), C datamode, x3
 
 use strict;
 use warnings;
@@ -30,7 +30,7 @@ use constant {
 	CDS_DISC_OK        => 4,
 };
 
-use constant ENOMEDIUM => 123;    # Errno ga ne izvozi svuda
+use constant ENOMEDIUM => 123;    # Errno does not export it everywhere
 
 sub unpack_tochdr {
 	my ($bytes) = @_;
@@ -65,7 +65,7 @@ sub _open {
 	return ($fh, undef);
 }
 
-# ($code, $err): code je CDS_* ili undef pri gresci.
+# ($code, $err): code is CDS_* or undef on error.
 sub drive_status {
 	my ($dev) = @_;
 	my ($fh, $err) = _open($dev);
@@ -109,7 +109,7 @@ sub read_toc {
 	return ({ first => $first, last => $last, leadout => $leadout, tracks => \@tracks }, undef);
 }
 
-# ($ok, $err): samo ioctl CDROMEJECT.
+# ($ok, $err): only the CDROMEJECT ioctl.
 sub eject {
 	my ($dev) = @_;
 	my ($fh, $err) = _open($dev);

@@ -1,9 +1,9 @@
 package Plugins::AudioCD::Settings;
 
-# Stranica podesavanja (Slim::Web::Settings). Sva podesavanja iz Config::DEFAULTS su prefs ove klase,
-# ali cuvanje ide kroz validate(): ili se sacuva sve, ili nista (greske se prikazuju uz uneto).
-# FLAC nivo se ne prikazuje (cyanrip ga ignorise, Ruling 15): pref flacLevel ostaje u DEFAULTS i
-# ne dira se; isto vazi za noRipWhileLocalPlays (nije u spec listi podesavanja).
+# Settings page (Slim::Web::Settings). All settings from Config::DEFAULTS are prefs of this class,
+# but saving goes through validate(): either everything is saved, or nothing (errors are shown next to the input).
+# The FLAC level is not shown (cyanrip ignores it, Ruling 15): the flacLevel pref stays in DEFAULTS and
+# is not touched; the same goes for noRipWhileLocalPlays (not in the spec list of settings).
 
 use strict;
 use warnings;
@@ -23,7 +23,7 @@ use Plugins::AudioCD::Profiles;
 my @CHECKBOX = qw(quietDrive autoLoad ejectAfterRip notify polling secureCache earlyPlay directPlay);
 my @SHOWN    = (qw(device ripsDir libraryDir profile quietSpeed driveOffset onInsert autoPlayPlayer autoRipProfile), @CHECKBOX);
 
-# Folder postoji (pa se u njega moze pisati) ili se moze napraviti: prvi postojeci predak je folder u koji se pise.
+# The folder exists (so it can be written to) or can be created: the first existing ancestor is the folder that is written to.
 sub _creatable {
 	my ($dir) = @_;
 	my $p = $dir;
@@ -40,8 +40,8 @@ sub _abs_clean {
 	return 1;
 }
 
-# validate(\%ulaz, media => \@muzicki_folderi) -> (\%za_cuvanje, \%greske)
-# %greske: pref => token greske (SET_ERR_*); %za_cuvanje samo kad nema gresaka.
+# validate(\%input, media => \@music_folders) -> (\%to_save, \%errors)
+# %errors: pref => error token (SET_ERR_*); %to_save only when there are no errors.
 sub validate {
 	my ($in, %opt) = @_;
 	my (%clean, %err);
@@ -86,13 +86,13 @@ sub validate {
 	elsif ($off =~ /^-?\d{1,4}\z/ && abs($off) <= 3000) { $clean{driveOffset} = $off + 0 }
 	else { $err{driveOffset} = 'PLUGIN_AUDIOCD_SET_ERR_DRIVE_OFFSET' }
 
-	# nestiklirana kucica se ne salje: odsustvo = 0
+	# an unchecked checkbox is not sent: absence = 0
 	$clean{$_} = $in->{$_} ? 1 : 0 for @CHECKBOX;
 
 	return (\%clean, \%err);
 }
 
-# Opcije padajucih lista profila: nazivi se prave ovde (ne u sablonu), na jeziku klijenta ako ga ima.
+# Options of the profile dropdowns: names are built here (not in the template), in the client's language if there is one.
 sub profile_options {
 	my ($client) = @_;
 	return [ map {
@@ -111,7 +111,7 @@ sub on_insert_options {
 	} @Plugins::AudioCD::Config::ON_INSERT ];
 }
 
-# Poznati plejeri po nazivu; sacuvan plejer koji sada nije povezan ostaje u listi (ID).
+# Known players by name; a saved player that is not connected now stays in the list (ID).
 sub player_options {
 	my ($saved) = @_;
 	my @p = map { { value => $_->id, label => $_->name } } Slim::Player::Client::clients();
@@ -139,7 +139,7 @@ sub handler {
 		my %in = map { $_ => $params->{"pref_$_"} } @SHOWN;
 		my ($clean, $err) = validate(\%in, media => Plugins::AudioCD::Plugin::media_dirs());
 		if (%$err) {
-			%view = (%view, %in);    # prikazuje se ono sto je korisnik uneo
+			%view = (%view, %in);    # what the user entered is shown
 			$view{$_} = $in{$_} ? 1 : 0 for @CHECKBOX;
 			$params->{warning} = join '<br/>', map { Slim::Utils::Strings::string($err->{$_}) } grep { $err->{$_} } @SHOWN;
 			$params->{audiocdErrors} = $err;
@@ -157,7 +157,7 @@ sub handler {
 	$params->{audiocdPlayers} = player_options($view{autoPlayPlayer});
 	$params->{audiocdRipsDefault} = Plugins::AudioCD::Config::default_rips_dir();
 
-	# osnovni handler samo prikazuje: cuvanje je gore (bez saveSettings ne postavlja prefs iz forme)
+	# the base handler only displays: saving is above (without saveSettings it does not set prefs from the form)
 	delete $params->{saveSettings};
 	return $class->SUPER::handler($client, $params, @rest);
 }

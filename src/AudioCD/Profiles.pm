@@ -1,8 +1,8 @@
 package Plugins::AudioCD::Profiles;
 
-# cyanrip: argumenti po profilu kvaliteta, parsiranje napretka i sazetak loga.
-# Cist Perl, bez Slim zavisnosti. Proveren na cyanrip 0.9.0 (Ubuntu paket 0.9.2);
-# opcije koje se koriste vidi u tests/fixtures/cyanrip-help.txt.
+# cyanrip: arguments per quality profile, progress parsing and log summary.
+# Pure Perl, no Slim dependencies. Checked against cyanrip 0.9.0 (Ubuntu package 0.9.2);
+# for the options used see tests/fixtures/cyanrip-help.txt.
 
 use strict;
 use warnings;
@@ -12,28 +12,28 @@ use Plugins::AudioCD::Jobs;
 
 our @NAMES = qw(fast balanced secure);
 
-# paranoia: undef = podrazumevana (cyanrip: max), retries: undef = cyanrip podrazumevano
-# speed: undef = bez -S
+# paranoia: undef = default (cyanrip: max), retries: undef = cyanrip default
+# speed: undef = without -S
 my %PROFILE = (
 	fast     => { paranoia => 0,     retries => undef, speed => undef },
 	balanced => { paranoia => undef, retries => 1,     speed => undef },
 	secure   => { paranoia => 3,     retries => 5,     speed => 8 },
 );
 
-# Vrednost u cyanrip -a/-t sintaksi. Pre-parser cyanrip-a ne zna za escape,
-# ali sam parser znakova (av_dict) zna: \ : = ' se escape-uju obrnutom kosom crtom.
+# Value in cyanrip -a/-t syntax. The cyanrip pre-parser does not know about escapes,
+# but the character parser itself (av_dict) does: \ : = ' are escaped with a backslash.
 sub _esc {
 	my ($v) = @_;
 	$v = '' unless defined $v;
 	$v =~ s/[\x00-\x1f\x7f]+/ /g;
 	$v =~ s/([\\:='])/\\$1/g;
-	utf8::upgrade($v);    # Jobs kodira u UTF-8 samo stringove sa utf8 flagom
+	utf8::upgrade($v);    # Jobs encodes to UTF-8 only strings with the utf8 flag
 	return $v;
 }
 
-# Lista key=value parova -> "k=v:k=v"; prazne vrednosti se izostavljaju.
-# cyanrip pre-parser deli po SVAKOM ':' (i escape-ovanom) i trazi '=' u prva dva segmenta;
-# zato prva dva para moraju biti bezbedna (bez ':' u vrednosti) i uvek prisutna.
+# List of key=value pairs -> "k=v:k=v"; empty values are left out.
+# The cyanrip pre-parser splits on EVERY ':' (escaped ones too) and looks for '=' in the first two segments;
+# so the first two pairs must be safe (no ':' in the value) and always present.
 sub _pairs {
 	my (@kv) = @_;
 	my @out;
@@ -83,15 +83,15 @@ sub rip_argv {
 	my $p    = $PROFILE{$name};
 	my $disc = $a{disc} || {};
 
-	my @c = ($a{cyanrip} || 'cyanrip', '-N');    # -N: bez cyanrip MusicBrainz lookup-a, metapodatke dajemo mi
-	push @c, '-s', defined $a{offset} ? $a{offset} : 0;    # cyanrip bez -s odbija da radi
+	my @c = ($a{cyanrip} || 'cyanrip', '-N');    # -N: no cyanrip MusicBrainz lookup, we provide the metadata
+	push @c, '-s', defined $a{offset} ? $a{offset} : 0;    # cyanrip refuses to run without -s
 	push @c, '-d', $a{device} if defined $a{device};
 	push @c, '-P', $p->{paranoia} if defined $p->{paranoia};
 	push @c, '-r', $p->{retries} if defined $p->{retries};
 	my $speed = $a{no_speed} ? undef : defined $a{quiet_speed} ? $a{quiet_speed} : $p->{speed};
 	push @c, '-S', $speed if defined $speed;
-	push @c, '-o', 'flac';    # flac_level se ne prosledjuje: cyanrip flac uvek koristi maksimalnu kompresiju
-	push @c, '-D', $a{out_dir}, '-F', '{track}';    # <out_dir>/<N>.flac, log i cue u istom folderu
+	push @c, '-o', 'flac';    # flac_level is not passed on: cyanrip flac always uses maximum compression
+	push @c, '-D', $a{out_dir}, '-F', '{track}';    # <out_dir>/<N>.flac, log and cue in the same folder
 	push @c, '-c', ($disc->{disc_number} || 1) . '/' . $disc->{disc_total}
 		if ($disc->{disc_total} || 1) > 1;
 	push @c, '-C', 'Front=' . $a{cover} if defined $a{cover} && $a{cover} ne '';
@@ -103,13 +103,13 @@ sub rip_argv {
 	return Plugins::AudioCD::Jobs::low_prio(@c);
 }
 
-# Jedna linija cyanrip izlaza (podeljena po \r i \n):
+# One line of cyanrip output (split on \r and \n):
 #   "Ripping and encoding track 3, progress - 42.50%, ETA - 12s"  -> { track, percent }
 #   "Track 3 ripped and encoded successfully!"                    -> { done_track }
 #   "Accurip v1/v2: XXXX (accurately ripped, ...)"                -> { accurip => 'match' }
 #   "Accurip v1/v2: XXXX (not found, ...)"                        -> { accurip => 'mismatch' }
 #   "Accurip:  disc not found in database"                        -> { accurip => 'notfound' }
-# Linije Accurip stizu u sazetku POSLE linije zavrsene pesme; pripada joj poslednji done_track.
+# Accurip lines arrive in the summary AFTER the line of the finished track; they belong to the last done_track.
 sub parse_progress {
 	my ($line) = @_;
 	return undef unless defined $line;
@@ -134,7 +134,7 @@ sub summary {
 	return \%s unless defined $log && length $log;
 
 	my $all_tracks;
-	# "Tracks to rip:  1, 2" je lista izabranih pesama (-l); "all" = sve pesme diska
+	# "Tracks to rip:  1, 2" is the list of selected tracks (-l); "all" = all tracks of the disc
 	if ($log =~ /^Tracks to rip:\s+(\d+(?:\s*,\s*\d+)*)\s*$/m) {
 		my @l = split /\s*,\s*/, $1;
 		$s{tracks_total} = scalar @l;

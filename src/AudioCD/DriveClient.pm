@@ -1,15 +1,15 @@
 package Plugins::AudioCD::DriveClient;
 
-# LMS strana pomocnog procesa za drajv (DriveHelper.pm): pokretanje preko Jobs-a (stdin pipe),
-# zahtevi sa id-om i rokom, dogadjaji statusa, pauza dok drajv cita drugi proces, restart sa
-# backoff-om ako pomocnik umre. Nijedan ioctl ne radi ovde: LMS petlja nikad ne ceka na drajv.
-# Cist Perl; spawn i tajmeri se ubacuju (Plugin: Jobs + LMS tajmeri, testovi: lazni).
+# LMS side of the drive helper process (DriveHelper.pm): start via Jobs (stdin pipe),
+# requests with an id and a deadline, status events, pause while another process reads the drive, restart with
+# backoff if the helper dies. No ioctl runs here: the LMS loop never waits on the drive.
+# Pure Perl; spawn and timers are injected (Plugin: Jobs + LMS timers, tests: fakes).
 #
 # new(argv => sub($paused) -> [argv], spawn => sub(%a) -> $job, timer => sub($s, $cb) -> $h,
-#     cancel_timer => sub($h), on_status => sub($code, $err), log => sub($nivo, $poruka),
+#     cancel_timer => sub($h), on_status => sub($code, $err), log => sub($level, $message),
 #     [timeout => 45, backoff => [1, 2, 5, 10, 30, 60], stable => 60, now => sub])
-# Callback-ovi zahteva: toc -> ($toc, $err), status -> ($code, $err), eject -> ($ok, $err).
-# Greske koje ne dolaze od drajva: 'helper' (pomocnik ne radi ili je umro), 'drive_timeout'.
+# Request callbacks: toc -> ($toc, $err), status -> ($code, $err), eject -> ($ok, $err).
+# Errors that do not come from the drive: 'helper' (the helper is not running or has died), 'drive_timeout'.
 
 use strict;
 use warnings;
@@ -18,7 +18,7 @@ use utf8;
 use JSON::PP ();
 use Time::HiRes ();
 
-use constant TIMEOUT => 45;    # s; TOC na disku koji se zavrce traje par sekundi, ne minut
+use constant TIMEOUT => 45;    # s; a TOC on a disc that is spinning up takes a few seconds, not a minute
 
 my $JSON = JSON::PP->new->ascii->canonical;
 
@@ -51,11 +51,11 @@ sub running { my ($self) = @_; return $self->{job} && $self->{job}->is_running ?
 sub paused  { $_[0]{paused} }
 sub pid     { my ($self) = @_; return $self->{job} ? $self->{job}->pid : undef }
 
-# Broj zahteva poslatih pomocniku koji jos cekaju odgovor (npr. TOC na disku koji se zavrce traje
-# sekundama): Plugin sa izbacivanjem ceka dok ih ima, da alat eject ne krene usred ioctl-a.
+# Number of requests sent to the helper that are still waiting for an answer (for example a TOC on a disc that is spinning up takes
+# seconds): the Plugin waits with the eject while there are any, so the eject tool does not start in the middle of an ioctl.
 sub pending_count { return scalar keys %{ $_[0]{pending} } }
 
-# Pid pomocnika dok proces postoji (i dok umire posle kill-a): Plugin ga ne broji u procese na drajvu.
+# Pid of the helper while the process exists (and while it dies after a kill): the Plugin does not count it among processes on the drive.
 sub job { $_[0]{job} }
 
 sub start {
@@ -81,7 +81,7 @@ sub start {
 	return;
 }
 
-# Gasenje plugina: quit + EOF + kill, bez restarta; zahtevi u toku dobijaju 'helper'.
+# Plugin shutdown: quit + EOF + kill, no restart; requests in progress get 'helper'.
 sub stop {
 	my ($self) = @_;
 	$self->{stopped} = 1;
@@ -101,7 +101,7 @@ sub _send {
 	return $job->write_stdin($JSON->encode($msg) . "\n") ? 1 : 0;
 }
 
-# Pauza: samo promena se salje. Pomocnik koji se restartuje pocinje u istom stanju (argv).
+# Pause: only a change is sent. A helper that restarts starts in the same state (argv).
 sub set_paused {
 	my ($self, $p) = @_;
 	$p = $p ? 1 : 0;

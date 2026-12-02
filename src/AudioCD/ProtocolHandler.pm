@@ -1,38 +1,38 @@
 package Plugins::AudioCD::ProtocolHandler;
 
-# audiocd://<discid>/<n>: pesma sa CD-a koja se pusta iz kesa u RAM-u (<cache_dir>/<discid>/NN.flac).
+# audiocd://<discid>/<n>: a track from the CD played from the RAM cache (<cache_dir>/<discid>/NN.flac).
 #
-# Nalaz iz LMS 9.1.1 izvora (Slim/Player/Protocols/File.pm, Volatile.pm, ProtocolHandlers.pm,
+# Findings from the LMS 9.1.1 source (Slim/Player/Protocols/File.pm, Volatile.pm, ProtocolHandlers.pm,
 # Song.pm, TranscodingHelper.pm, Schema.pm, Schema/RemoteTrack.pm, Music/Info.pm):
-# - Svaka registrovana sema osim file/db je "remote" (ProtocolHandlers::isValidRemoteHandler),
-#   pa je pesma Slim::Schema::RemoteTrack (bez baze). Isti model koristi ugradjeni
-#   Slim::Player::Protocols::Volatile (tmp://): nasledjuje File, isRemote 1, pathFromFileURL
-#   preslikava URL na lokalni fajl, atributi (SIZE, OFFSET, SECS, RATE, SAMPLESIZE, CHANNELS)
-#   se upisuju u RemoteTrack iz Slim::Formats->readTags($path).
-# - File::open cita velicinu, trajanje i ofset iz RemoteTrack-a i otvara $class->pathFromFileURL($url);
-#   premotavanje radi preko FLAC findFrameBoundaries (File::canSeek -> Formats::FLAC::canSeek).
-# - Tip: RemoteTrack->content_type; za novu pesmu Info::typeFromPath pita getFormatForURL -> 'flc'.
-# - Song::open bira stream mod ['I', 'R'|'F']: 'I' je prvi, pa handler->new otvara fajl, a
-#   pravilo flc->flc je '-' (squeezelite dobija originalni FLAC, bit-perfect); transkodovanje
-#   (npr. UPnPBridge flc->pcm) cita iz istog handle-a preko stdin.
-# - NE nasledjujemo Volatile: za Volatile Song::canDoSeek moze da izabere transkoder koji
-#   seek-uje iz fajla ('F' + $track->path), a RemoteTrack->path preslikava samo tmp://, pa bi
-#   dobio "audiocd://..." umesto putanje. Kao obican remote handler canSeek je 1: seek je
-#   bajt-ofset u fajlu, isto kao za lokalni FLAC.
-# - Song::getNextSong poziva handler->getNextTrack($song, $ok, $fail) pre open-a: tu cekamo
-#   (tajmer) da pesma bude izvucena i tada popunjavamo RemoteTrack iz fajla.
-# - canDirectStream 0 (File): LMS sam servira fajl plejeru.
+# - Every registered scheme except file/db is "remote" (ProtocolHandlers::isValidRemoteHandler),
+#   so the track is a Slim::Schema::RemoteTrack (no database). The same model is used by the built-in
+#   Slim::Player::Protocols::Volatile (tmp://): inherits File, isRemote 1, pathFromFileURL
+#   maps the URL to a local file, the attributes (SIZE, OFFSET, SECS, RATE, SAMPLESIZE, CHANNELS)
+#   are written into the RemoteTrack from Slim::Formats->readTags($path).
+# - File::open reads size, duration and offset from the RemoteTrack and opens $class->pathFromFileURL($url);
+#   seeking works via FLAC findFrameBoundaries (File::canSeek -> Formats::FLAC::canSeek).
+# - Type: RemoteTrack->content_type; for a new track Info::typeFromPath asks getFormatForURL -> 'flc'.
+# - Song::open chooses the stream mode ['I', 'R'|'F']: 'I' is first, so handler->new opens the file, and
+#   the flc->flc rule is '-' (squeezelite gets the original FLAC, bit-perfect); transcoding
+#   (for example UPnPBridge flc->pcm) reads from the same handle via stdin.
+# - We do NOT inherit Volatile: for Volatile Song::canDoSeek can choose a transcoder that
+#   seeks from the file ('F' + $track->path), and RemoteTrack->path maps only tmp://, so it would
+#   get "audiocd://..." instead of the path. As a plain remote handler canSeek is 1: seek is
+#   a byte offset in the file, the same as for a local FLAC.
+# - Song::getNextSong calls handler->getNextTrack($song, $ok, $fail) before open: there we wait
+#   (timer) for the track to be extracted and then fill the RemoteTrack from the file.
+# - canDirectStream 0 (File): LMS serves the file to the player itself.
 #
-# Rano pustanje (pref earlyPlay): kad .part tekuce pesme ima dovoljno zalihe, new() vraca
-# ProtocolHandler::Growing, koji na kraju rastuceg fajla vraca EINTR (LMS pokusava ponovo na 0.4 s)
-# umesto kraja pesme. Ne za mostove (UPnP/Cast/AirPlay) i ne za plejere koji nisu squeezelite,
-# osim kad je ukljuceno direktno pustanje (pref directPlay): tada vazi za sve plejere.
+# Early play (pref earlyPlay): when the .part of the current track has enough reserve, new() returns
+# ProtocolHandler::Growing, which returns EINTR at the end of the growing file (LMS retries every 0.4 s)
+# instead of the end of the track. Not for bridges (UPnP/Cast/AirPlay) and not for players that are not squeezelite,
+# except when direct play is on (pref directPlay): then it applies to all players.
 #
-# Plugin (Task 12) registruje handler i daje mu kes:
+# The Plugin (Task 12) registers the handler and gives it the cache:
 #   Slim::Player::ProtocolHandlers->registerHandler(audiocd => 'Plugins::AudioCD::ProtocolHandler');
 #   Plugins::AudioCD::ProtocolHandler->set_cache($cache);
-# Metapodaci: Plugins::AudioCD::Plugin::disc_info($discid) -> $disc|undef.
-# Pokretanje kesa za pesmu dodatu mimo Play-a: Plugins::AudioCD::Plugin::ensure_cached($discid, $n).
+# Metadata: Plugins::AudioCD::Plugin::disc_info($discid) -> $disc|undef.
+# Starting the cache for a track added outside Play: Plugins::AudioCD::Plugin::ensure_cached($discid, $n).
 
 use strict;
 use warnings;
@@ -52,7 +52,7 @@ use Slim::Player::Song;
 use Plugins::AudioCD::Cache;
 use Plugins::AudioCD::Url;
 
-use constant WAIT_STEP => 0.5;    # sekundi izmedju provera da li je pesma izvucena
+use constant WAIT_STEP => 0.5;    # seconds between checks whether the track is extracted
 
 my $log = logger('plugin.audiocd');
 my $CACHE;
@@ -70,7 +70,7 @@ sub parse_url {
 	return ($discid, $n);
 }
 
-# disc_indexes($discid, \@lista) -> rastuci indeksi pesama tog diska; stavke su objekti ili URL-ovi
+# disc_indexes($discid, \@list) -> ascending indexes of that disc's tracks; items are objects or URLs
 sub disc_indexes {
 	my ($class, $discid, $list) = @_;
 	return grep {
@@ -109,7 +109,7 @@ sub pathFromFileURL {
 	return defined $p ? $p : '';
 }
 
-# LMS otvara pesmu: gotov fajl (i kad je track popunjen iz rastuceg) ili .part koji jos raste.
+# LMS opens the track: the finished file (also when the track was filled from the growing one) or a .part that is still growing.
 sub new {
 	my ($class, $args) = @_;
 	my $track = $args->{song} ? $args->{song}->currentTrack : undef;
@@ -127,7 +127,7 @@ sub new {
 	return $class->SUPER::new($args);
 }
 
-# Dok pesma raste, velicina i polozaj kraja nisu poznati: nema premotavanja.
+# While the track grows, its size and the position of its end are unknown: no seeking.
 sub canSeek {
 	my ($class, $client, $song) = @_;
 	my ($discid, $n) = $class->parse_url($song->currentTrack->url);
@@ -135,8 +135,8 @@ sub canSeek {
 	return $class->SUPER::canSeek($client, $song);
 }
 
-# CLI/JSON "time" ne pita canSeek nego trazi seekdata: bez ovoga bi premotavanje van ucitanog
-# dela pustilo pesmu od pocetka sa pogresnim vremenom. undef = LMS ne dira pustanje.
+# The CLI/JSON "time" does not ask canSeek but asks for seekdata: without this, seeking outside the loaded
+# part would play the track from the start with a wrong time. undef = LMS does not touch playback.
 sub getSeekData {
 	my ($class, $client, $song, $time) = @_;
 	my ($discid, $n) = $class->parse_url($song->currentTrack->url);
@@ -144,7 +144,7 @@ sub getSeekData {
 	return $class->SUPER::getSeekData($client, $song, $time);
 }
 
-# Sme li rano pustanje na svim plejerima grupe?
+# Is early play allowed on all players of the group?
 sub _early_ok {
 	my ($song) = @_;
 	my $ok = eval {
@@ -181,7 +181,7 @@ sub getIcon {
 	return defined $discid ? $class->cover_url($discid) : 'html/images/cover.png';
 }
 
-# Popunjava RemoteTrack iz keširanog fajla (velicina, trajanje, format) i iz metapodataka diska.
+# Fills the RemoteTrack from the cached file (size, duration, format) and from the disc metadata.
 sub _fill_track {
 	my ($class, $track, $path, $discid, $n) = @_;
 	my $attr = Slim::Formats->readTags($path) || {};
@@ -199,7 +199,7 @@ sub _fill_track {
 	return;
 }
 
-# Popunjava RemoteTrack za pesmu koja jos raste: trajanje iz TOC-a, velicina nepoznata.
+# Fills the RemoteTrack for a track that is still growing: duration from the TOC, size unknown.
 sub _fill_growing {
 	my ($class, $track, $discid, $n) = @_;
 	my %attr = (CT => 'flc', SECS => $CACHE->track_secs($discid, $n), RATE => 44100, SAMPLESIZE => 16,
@@ -215,8 +215,8 @@ sub _fill_growing {
 	return;
 }
 
-# Da li LMS jos ceka bas ovu pesmu: status READY i prva je u redu StreamingController-a
-# (_getNextTrack je stavlja na pocetak songqueue pre getNextSong; preskakanje stavlja novu ispred).
+# Is LMS still waiting for exactly this track: status READY and it is first in the StreamingController queue
+# (_getNextTrack puts it at the start of songqueue before getNextSong; skipping puts the new one in front).
 sub _song_active {
 	my ($song) = @_;
 	my $ok = eval {
@@ -229,8 +229,8 @@ sub _song_active {
 	return $ok // 1;
 }
 
-# Ceka da pesma bude izvucena, pa pusta; pesma ide na pocetak reda kesa. Odluku donosi
-# Cache::Waiter (jedan cekac po plejeru, rok 120 s, produzava se dok .part raste, najvise 600 s).
+# Waits for the track to be extracted, then plays; the track goes to the front of the cache queue. The decision is made by
+# Cache::Waiter (one waiter per player, deadline 120 s, extended while .part grows, at most 600 s).
 sub getNextTrack {
 	my ($class, $song, $successCb, $errorCb) = @_;
 	my $track = $song->currentTrack;
@@ -246,8 +246,8 @@ sub getNextTrack {
 	return $fail->('cache not set up') unless $CACHE;
 
 	my $key = eval { $song->master->id } // '';
-	# Pesma dodata mimo audiocd play (lista posle restarta, Add / Play next, ponovo ubacen disk):
-	# Waiter preko ensure pokrece kes ako je taj disk u drajvu, a za drugi disk odmah javlja gresku.
+	# A track added outside audiocd play (list after a restart, Add / Play next, disc inserted again):
+	# the Waiter starts the cache via ensure if that disc is in the drive, and for another disc reports an error right away.
 	my $ensure = Plugins::AudioCD::Plugin->can('ensure_cached');
 	my $w = $CACHE->waiter(key => $key, discid => $discid, n => $n, $ensure ? (ensure => $ensure) : (),
 		$CACHE->direct || _early_ok($song) ? (early => $CACHE->early_bytes) : ());
@@ -279,7 +279,7 @@ sub getNextTrack {
 
 package Plugins::AudioCD::ProtocolHandler::Growing;
 
-# Otvoren .part pesme koja se jos izvlaci. Kraj fajla nije kraj pesme dok je rec->{state} 'part'.
+# Opened .part of a track still being extracted. The end of the file is not the end of the track while rec->{state} is 'part'.
 
 use strict;
 use warnings;
@@ -293,7 +293,7 @@ sub open_growing {
 	local $Plugins::AudioCD::ProtocolHandler::Growing::PART = $rec->{part};
 	my $self = Slim::Player::Protocols::File::new($class, $args) or return undef;
 	my $song = $args->{song};
-	$song->streamLength(undef);    # nepoznato: bez nastavka po bajtovima (getSeekDataByPosition)
+	$song->streamLength(undef);    # unknown: no resuming by bytes (getSeekDataByPosition)
 	$song->totalbytes(0);
 	${*$self}{audiocd_rec} = $rec;
 	Plugins::AudioCD::Cache::add_reader($rec, eval { $args->{client}->master->id } // '', $self);
@@ -306,7 +306,7 @@ sub pathFromFileURL { return defined $PART ? $PART : '' }
 sub sysread {
 	my $self = $_[0];
 	my $rec  = ${*$self}{audiocd_rec};
-	my $state = $rec->{state};    # pre citanja: posle 'done' vise nista ne stize
+	my $state = $rec->{state};    # before reading: after 'done' nothing more arrives
 	my $got = CORE::sysread($self, $_[1], $_[2], $_[3] || 0);
 	return undef unless defined $got;
 	if ($got > 0) {
@@ -319,7 +319,7 @@ sub sysread {
 	elsif ($state eq 'gone' && !${*$self}{audiocd_warned}++) {
 		$log->warn(${*$self}{url} . ': extraction interrupted, the track ends early');
 	}
-	# pesma je cela: premotavanje je od sada moguce (Song pamti raniji odgovor)
+	# the track is complete: seeking is possible from now on (Song remembers the earlier answer)
 	if ($state eq 'done' && !${*$self}{audiocd_seekable}++) {
 		my $song = ${*$self}{song};
 		$song->_canSeek(undef) if $song && $song->can('_canSeek');

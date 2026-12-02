@@ -1,17 +1,17 @@
 package Plugins::AudioCD::Eject;
 
-# Izbacivanje diska bez blokiranja LMS-a: alat `eject` preko Jobs-a (low_prio, asinhrono); USB slim
-# drajvovi ignorisu CDROMEJECT ioctl. Samo ako alata nema, rezerva je CDROMEJECT u pomocnom procesu
-# (DriveClient::eject): u LMS procesu nema ioctl-a na drajvu.
+# Disc eject without blocking LMS: the `eject` tool via Jobs (low_prio, asynchronous); USB slim
+# drives ignore the CDROMEJECT ioctl. Only if the tool is missing, the fallback is CDROMEJECT in the helper process
+# (DriveClient::eject): there is no ioctl on the drive in the LMS process.
 
 use strict;
 use warnings;
 use utf8;
 
-# eject_async($dev, done => sub, [tool => $putanja|undef, spawn => sub(%a),
+# eject_async($dev, done => sub, [tool => $path|undef, spawn => sub(%a),
 #             fallback => sub($dev, $cb->($ok, $err)), warn => sub($msg)])
-# $done se zove tacno jednom: kad alat izadje (status != 0 se upozorava sa izlazom alata),
-# kad spawn ne uspe, ili kad rezerva javi rezultat.
+# $done is called exactly once: when the tool exits (status != 0 is warned with the tool output),
+# when spawn fails, or when the fallback reports a result.
 sub eject_async {
 	my ($dev, %o) = @_;
 	my $fired = 0;
@@ -60,8 +60,8 @@ sub eject_async {
 
 # when_drive_free(busy => sub -> 0|1, timer => sub($s, $cb), delay => $s, tries => N,
 #                 run => sub, give_up => sub)
-# Odlozeno izbacivanje: provera na svakih $delay s (prva posle pauze, jer prekinuti procesi umiru
-# asinhrono); run kad drajv vise niko ne drzi (procesi, zahtev pomocnika u toku), give_up posle tries.
+# Delayed eject: a check every $delay s (the first after a pause, because stopped processes die
+# asynchronously); run when nobody holds the drive anymore (processes, helper request in progress), give_up after tries.
 sub when_drive_free {
 	my (%o) = @_;
 	my $tries = 0;

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Kopira plugin i testove u jedinstven folder (~/audiocd-test.XXXXXX) na serveru i pokrece ih;
-# folder se na kraju brise, pa paralelni pokretanja ne gaze jedno drugo.
-# Zivi plugin i Lyrion se ne diraju.
-# LMS -I putanje se ne daju proveru-u: CPAN/Test::More iz LMS-a je star i zasenio bi sistemski.
-# Testovi koji trebaju Slim::* koriste t/lib/LMSBoot.pm (zaseban perl proces sa LMS putanjama).
-# Upotreba: tools/run-perl-tests.sh [t/NN-ime.t]
+# Copies the plugin and the tests into a unique folder (~/audiocd-test.XXXXXX) on the server and runs them;
+# the folder is deleted at the end, so parallel runs do not step on each other.
+# The live plugin and Lyrion are not touched.
+# LMS -I paths are not given to prove: CPAN/Test::More from LMS is old and would shadow the system one.
+# Tests that need Slim::* use t/lib/LMSBoot.pm (a separate perl process with the LMS paths).
+# Usage: tools/run-perl-tests.sh [t/NN-name.t]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

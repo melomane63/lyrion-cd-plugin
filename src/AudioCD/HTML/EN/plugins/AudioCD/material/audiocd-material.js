@@ -1,8 +1,8 @@
 /**
- * AudioCD: stavka "Audio CD" na Material Skin pocetnoj strani.
- * Ucitava je custom.js koji postavlja plugin AudioCD. Klik otvara stranicu plugina u
- * Material-ovom iframe dijalogu (isti put kao Extras stavke: dlg.open "iframe").
- * Sve je u jednoj funkciji, da ne dira globalne nazive drugih skripti.
+ * AudioCD: "Audio CD" item on the Material Skin home page.
+ * Loaded by the custom.js that the AudioCD plugin sets up. A click opens the plugin page in
+ * Material's iframe dialog (same path as Extras items: dlg.open "iframe").
+ * Everything is in one function, so it does not touch global names of other scripts.
  */
 (function () {
     'use strict';
@@ -28,7 +28,7 @@
         return TOP_ID_PREFIX + "audiocd";
     }
 
-    // Material otvara "extra" stavke u iframe dijalogu: bus.$emit("dlg.open", "iframe", url + "player=<id>", naslov, ...)
+    // Material opens "extra" items in an iframe dialog: bus.$emit("dlg.open", "iframe", url + "player=<id>", title, ...)
     function topItem() {
         return { id: itemId(), title: AUDIOCD_TITLE, icon: "album", type: "extra", url: AUDIOCD_PAGE + "?", weight: 96 };
     }
@@ -43,7 +43,7 @@
         }
     }
 
-    // Nasa stavka se ne snima u korisnikov spisak pocetne strane.
+    // Our item is not saved into the user's home page list.
     function patchView(view) {
         if (view.audiocdPatched) {
             return;
@@ -76,7 +76,7 @@
         return undefined;
     }
 
-    // Za ostale skripte i konzolu: otvara stranicu direktno.
+    // For other scripts and the console: opens the page directly.
     window.audiocdOpen = function () {
         bus.$emit("dlg.open", "iframe", AUDIOCD_PAGE, AUDIOCD_TITLE);
     };

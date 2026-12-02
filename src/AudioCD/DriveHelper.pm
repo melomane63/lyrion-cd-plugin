@@ -1,25 +1,25 @@
 package Plugins::AudioCD::DriveHelper;
 
-# Pomocni proces za drajv (audiocd-drive): SVI ioctl-ovi na drajvu (CDROM_DRIVE_STATUS, citanje TOC-a,
-# rezervni CDROMEJECT) rade ovde, nikad u LMS procesu. Citanje TOC-a na disku koji se tek zavrce zna
-# da blokira sekundama (USB slim drajv); blokira se ovaj proces, a LMS petlja radi dalje.
+# Helper process for the drive (audiocd-drive): ALL ioctls on the drive (CDROM_DRIVE_STATUS, TOC read,
+# fallback CDROMEJECT) run here, never in the LMS process. Reading the TOC of a disc that is just spinning up can
+# block for seconds (USB slim drive); this process blocks, and the LMS loop keeps running.
 #
-# Pokretanje (Plugin, preko Jobs::spawn, nice 10 / ionice idle):
+# Start (Plugin, via Jobs::spawn, nice 10 / ionice idle):
 #   perl -I<plugins_root> -MPlugins::AudioCD::DriveHelper -e 'Plugins::AudioCD::DriveHelper::main()' \
 #        -- --dev /dev/cdrom --poll 2 [--paused]
 #
-# Protokol: jedna JSON poruka po liniji (ASCII).
-#   stdin (komande):  {"cmd":"pause"} {"cmd":"resume"} {"cmd":"config","dev":..,"poll":N}
+# Protocol: one JSON message per line (ASCII).
+#   stdin (commands):  {"cmd":"pause"} {"cmd":"resume"} {"cmd":"config","dev":..,"poll":N}
 #                     {"cmd":"toc","id":N[,"dev":..]} {"cmd":"status","id":N} {"cmd":"eject","id":N} {"cmd":"quit"}
-#   stdout (dogadjaji): {"ev":"status","code":N|null[,"err":..]}           polling: na startu i na promenu
-#                       {"ev":"status","id":N,"code":..[,"err":..]}       odgovor na status
-#                       {"ev":"toc","id":N,"toc":{...}|null[,"err":..]}   odgovor na toc
-#                       {"ev":"eject","id":N,"ok":0|1[,"err":..]}         odgovor na eject
+#   stdout (events): {"ev":"status","code":N|null[,"err":..]}           polling: at start and on change
+#                       {"ev":"status","id":N,"code":..[,"err":..]}       answer to status
+#                       {"ev":"toc","id":N,"toc":{...}|null[,"err":..]}   answer to toc
+#                       {"ev":"eject","id":N,"ok":0|1[,"err":..]}         answer to eject
 #                       {"ev":"error","err":"bad_cmd"|"bad_json"}
-# Pauza (dok drajv cita drugi proces: cd-paranoia, cyanrip, cd-info, eject): nema polling-a; posle
-# resume se status salje ponovo i bez promene (promena tokom posla je mozda propustena). Poll 0:
-# status samo jednom na startu, zahtevi i dalje rade. Uredjaj se otvara za svaku operaciju
-# (O_RDONLY|O_NONBLOCK) i odmah zatvara. EOF na stdin-u (LMS ugasen ili pao) gasi pomocnika.
+# Pause (while another process reads the drive: cd-paranoia, cyanrip, cd-info, eject): no polling; after
+# resume the status is sent again even without a change (a change during the job may have been missed). Poll 0:
+# status only once at start, requests still work. The device is opened for each operation
+# (O_RDONLY|O_NONBLOCK) and closed right away. EOF on stdin (LMS stopped or crashed) stops the helper.
 
 use strict;
 use warnings;
@@ -30,7 +30,7 @@ use Time::HiRes ();
 
 my $JSON = JSON::PP->new->ascii->canonical;
 
-# new(dev, poll, paused, status => sub($dev), toc => sub($dev), eject => sub($dev), out => sub($linija))
+# new(dev, poll, paused, status => sub($dev), toc => sub($dev), eject => sub($dev), out => sub($line))
 sub new {
 	my ($class, %o) = @_;
 	my %io;
@@ -50,7 +50,7 @@ sub new {
 		eject  => $o{eject} || $io{eject},
 		out    => $o{out} || sub { print STDOUT $_[0] },
 		last   => undef,
-		force  => 1,    # status na startu
+		force  => 1,    # status at start
 	}, $class;
 }
 
@@ -58,7 +58,7 @@ sub _poll { my ($p) = @_; return defined $p && $p =~ /^\d+(?:\.\d+)?\z/ && $p > 
 
 sub paused { $_[0]{paused} }
 
-# Interval polling-a u sekundama, ili undef (bez periodicnog tick-a).
+# Polling interval in seconds, or undef (no periodic tick).
 sub interval { my ($self) = @_; return $self->{poll} > 0 ? $self->{poll} : undef }
 
 sub _emit {
@@ -68,7 +68,7 @@ sub _emit {
 	return;
 }
 
-# Poziv ioctl funkcije: izuzetak (ne bi smeo da se desi) postaje 'io', pomocnik ne pada.
+# Calls an ioctl function: an exception (should not happen) becomes 'io', the helper does not crash.
 sub _call {
 	my ($self, $what, $dev) = @_;
 	my @r = eval { $self->{$what}->($dev) };
@@ -76,7 +76,7 @@ sub _call {
 	return @r;
 }
 
-# Polling korak: status drajva, dogadjaj samo na promenu (ili posle starta/resume).
+# Polling step: drive status, event only on change (or after start/resume).
 sub tick {
 	my ($self) = @_;
 	return if $self->{paused};
@@ -92,7 +92,7 @@ sub tick {
 	return;
 }
 
-# Jedna linija sa stdin-a. Vraca 0 za quit (kraj petlje), inace 1.
+# One line from stdin. Returns 0 for quit (end of loop), otherwise 1.
 sub handle_line {
 	my ($self, $line) = @_;
 	return 1 unless defined $line && $line =~ /\S/;
@@ -116,7 +116,7 @@ sub handle_line {
 		if (exists $m->{poll}) {
 			my $was = $self->{poll};
 			$self->{poll} = _poll($m->{poll});
-			$self->{force} = 1 if !$was && $self->{poll};    # polling ukljucen: javi trenutno stanje
+			$self->{force} = 1 if !$was && $self->{poll};    # polling turned on: report the current state
 		}
 	}
 	elsif ($cmd eq 'toc') {
@@ -142,7 +142,7 @@ sub handle_line {
 	return 1;
 }
 
-# Glavna petlja procesa: select na stdin-u sa rokom za sledeci polling.
+# Main loop of the process: select on stdin with a deadline for the next poll.
 sub main {
 	my %o = (dev => '/dev/cdrom', poll => 2, paused => 0);
 	my @a = @ARGV;
@@ -152,8 +152,8 @@ sub main {
 		elsif ($k eq '--poll')   { $o{poll} = shift @a }
 		elsif ($k eq '--paused') { $o{paused} = 1 }
 	}
-	$0 = 'audiocd-drive';     # ime u ps / top
-	$SIG{PIPE} = 'DEFAULT';    # LMS ugasen: upis na stdout gasi proces
+	$0 = 'audiocd-drive';     # name in ps / top
+	$SIG{PIPE} = 'DEFAULT';    # LMS stopped: a write to stdout stops the process
 	binmode STDOUT;
 	STDOUT->autoflush(1);
 	my $h = __PACKAGE__->new(%o);
@@ -176,12 +176,12 @@ sub main {
 				next if $!{EINTR} || $!{EAGAIN};
 				last;
 			}
-			last if $r == 0;    # EOF: LMS vise ne postoji
+			last if $r == 0;    # EOF: LMS no longer exists
 			$buf .= $chunk;
 			while ($buf =~ s/\A([^\n]*)\n//) {
 				return 0 unless $h->handle_line($1);
 			}
-			$h->tick if $h->{force};    # resume / ukljucen polling: status odmah
+			$h->tick if $h->{force};    # resume / polling turned on: status right away
 		}
 		$iv = $h->interval;
 		if (defined $iv && !$h->paused && Time::HiRes::time() >= $next) {

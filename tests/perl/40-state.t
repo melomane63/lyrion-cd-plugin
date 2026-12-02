@@ -25,10 +25,10 @@ sub slurp {
 
 my $TOC = JSON::PP->new->utf8->decode(slurp('real-disc-toc.json'))->{toc};
 my $ID  = 'dBFBpdDGyUnu4ofAwN5ZrxozKwM-';
-# drugi disk: 3 pesme po 60 s
+# another disc: 3 tracks, 60 s each
 my $TOC2 = { first => 1, last => 3, leadout => 3 * 60 * 75,
 	tracks => [ map { { n => $_, lba => ($_ - 1) * 60 * 75, data => 0 } } 1 .. 3 ] };
-# samo data pesma
+# data track only
 my $TOC_DATA = { first => 1, last => 1, leadout => 1000, tracks => [ { n => 1, lba => 0, data => 1 } ] };
 
 my $root = File::Spec->rel2abs(File::Temp::tempdir('state-XXXXXX', DIR => '.', CLEANUP => 1));
@@ -42,14 +42,14 @@ sub mkdisc {
 		release_id => $o{release_id} // 'rel-1', release_group_id => 'rg-1',
 		artist => $o{artist} // 'Bobby McFerrin', album => $o{album} // 'The Story of Jazz', year => 1995,
 		disc_number => 1, disc_total => 1, compilation => 0,
-		tracks => [ map { { n => $_, title => "Pesma $_", artist => 'Bobby McFerrin', length => 100 } } 1 .. $n ],
+		tracks => [ map { { n => $_, title => "Track $_", artist => 'Bobby McFerrin', length => 100 } } 1 .. $n ],
 	};
 }
 
 sub mkresult {
 	my (%o) = @_;
 	my @c = map {
-		my $d = mkdisc(%o, release_id => "rel-$_", album => ($_ == 1 ? ($o{album} // 'The Story of Jazz') : "Drugo izdanje $_"));
+		my $d = mkdisc(%o, release_id => "rel-$_", album => ($_ == 1 ? ($o{album} // 'The Story of Jazz') : "Other release $_"));
 		{ release_id => "rel-$_", title => $d->{album}, artist => $d->{artist}, country => 'US', date => '1995',
 			label => 'Lbl', format => 'CD', disc_count => 1, medium_position => 1, disc => $d }
 	} 1 .. ($o{candidates} // 1);
@@ -60,7 +60,7 @@ sub mkresult {
 	};
 }
 
-# ---- lazni Lookup ----
+# ---- fake Lookup ----
 {
 	package FakeLookup;
 	sub new { bless { calls => [] }, shift }
@@ -68,7 +68,7 @@ sub mkresult {
 	sub last_cb { $_[0]{calls}[-1]{cb} }
 }
 
-# ---- lazni Cache ----
+# ---- fake Cache ----
 {
 	package FakeCache;
 	sub new { bless { discid => undef, done => {}, failed => {}, busy => 0, starts => [], stops => 0, clears => 0, forgets => 0 }, shift }
@@ -94,7 +94,7 @@ sub mkresult {
 	sub complete_all { my ($s, $n) = @_; $s->{done} = { map { $_ => 1 } 1 .. $n }; $s->{busy} = 0; $s->{complete} = 1 }
 }
 
-# ---- lazni Ripper ----
+# ---- fake Ripper ----
 {
 	package FakeRipper;
 	sub new { bless { enq => [], aborts => [], cancels => [], current => undef, queue => [], history => [], err => undef }, shift }
@@ -114,7 +114,7 @@ sub mkresult {
 	sub history   { [ @{ $_[0]{history} } ] }
 }
 
-# Svet: State sa laznim zavisnostima. $w->{toc} je ono sto drajv trenutno vraca.
+# World: State with fake dependencies. $w->{toc} is what the drive returns right now.
 sub world {
 	my (%o) = @_;
 	my $w = {
@@ -148,8 +148,8 @@ sub world {
 	$w->{meta} = Plugins::AudioCD::MetaCache->new(dir => "$w->{dir}/meta");
 	$w->{state} = $S->new(
 		pref        => sub { $w->{prefs}{ $_[0] } },
-		# asinhroni drajv (pomocni proces): bez $w->{async} odgovor stize odmah (sinhrono),
-		# sa njim se callback-ovi cuvaju u toc_cbs / status_cbs i test ih zove kad hoce
+		# asynchronous drive (helper process): without $w->{async} the answer arrives right away (synchronously),
+		# with it the callbacks are kept in toc_cbs / status_cbs and the test calls them when it wants
 		request_toc => sub {
 			my ($dev, $cb) = @_;
 			$w->{reads}++;
@@ -178,7 +178,7 @@ sub world {
 		},
 		lookup_busy => sub { $w->{cdinfo} },
 		drive_procs => sub { $w->{procs} },
-		kill_lookup => sub { $w->{lookup_kills}++ },    # asinhrono: proces jos zivi
+		kill_lookup => sub { $w->{lookup_kills}++ },    # asynchronous: the process is still alive
 	);
 	return $w;
 }
@@ -195,117 +195,117 @@ sub loaded {
 {
 	my $w = world();
 	my $st = $w->{state};
-	is($st->snapshot->{status}, 'empty', 'pocetno stanje empty');
+	is($st->snapshot->{status}, 'empty', 'initial state empty');
 	$st->on_load;
 	is($st->snapshot->{status}, 'reading', 'on_load -> reading');
-	is($st->snapshot->{discid}, $ID, 'discid izracunat iz TOC-a');
-	is($st->snapshot->{cddbid}, '6a0a1f09', 'cddbid izracunat iz TOC-a');
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'jedan lookup');
+	is($st->snapshot->{discid}, $ID, 'discid computed from the TOC');
+	is($st->snapshot->{cddbid}, '6a0a1f09', 'cddbid computed from the TOC');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'one lookup');
 	ok(!$w->{lookup}{calls}[0]{opt}{offline}, 'online lookup');
 	$w->{lookup}->last_cb->(mkresult(candidates => 2, fuzzy => 1));
 	my $snap = $st->snapshot;
-	is($snap->{status}, 'ready', 'lookup gotov -> ready');
-	is($snap->{metadata}{album}, 'The Story of Jazz', 'metapodaci');
-	is(scalar @{ $snap->{releases} }, 2, 'dva izdanja');
-	is($snap->{releases}[1]{title}, 'Drugo izdanje 2', 'izdanje: naslov');
-	ok(!exists $snap->{releases}[0]{disc}, 'izdanje bez celog diska u snapshot-u');
+	is($snap->{status}, 'ready', 'lookup done -> ready');
+	is($snap->{metadata}{album}, 'The Story of Jazz', 'metadata');
+	is(scalar @{ $snap->{releases} }, 2, 'two releases');
+	is($snap->{releases}[1]{title}, 'Other release 2', 'release: title');
+	ok(!exists $snap->{releases}[0]{disc}, 'release without the whole disc in the snapshot');
 	is($snap->{release_idx}, 0, 'release_idx');
-	is($snap->{fuzzy}, 1, 'fuzzy oznaka');
+	is($snap->{fuzzy}, 1, 'fuzzy flag');
 	is($snap->{drive_busy}, 'none', 'drive_busy none');
-	ok($w->{meta}->get($ID), 'rezultat sacuvan u MetaCache');
+	ok($w->{meta}->get($ID), 'result saved in MetaCache');
 	for my $k (qw(status toc discid cddbid releases release_idx metadata cover_url drive_busy cache rip errors missing_tools)) {
-		ok(exists $snap->{$k}, "snapshot ima $k");
+		ok(exists $snap->{$k}, "snapshot has $k");
 	}
-	ok(eval { JSON::PP->new->encode($snap); 1 }, 'snapshot je JSON') or diag $@;
+	ok(eval { JSON::PP->new->encode($snap); 1 }, 'snapshot is JSON') or diag $@;
 
-	# isti disk ponovo: nema novog lookup-a
+	# the same disc again: no new lookup
 	$st->on_load;
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'on_load za isti discid ne pokrece lookup');
-	is($st->snapshot->{status}, 'ready', 'i dalje ready');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'on_load for the same discid does not start a lookup');
+	is($st->snapshot->{status}, 'ready', 'still ready');
 
-	# force: pokusaj ponovo
+	# force: try again
 	$st->on_load(force => 1);
-	is(scalar @{ $w->{lookup}{calls} }, 2, 'force -> novi lookup');
+	is(scalar @{ $w->{lookup}{calls} }, 2, 'force -> new lookup');
 }
 
-# MetaCache pogodak: bez lookup-a
+# MetaCache hit: no lookup
 {
 	my $w = world();
-	$w->{meta}->put($ID, mkresult(album => 'Iz kesa'));
+	$w->{meta}->put($ID, mkresult(album => 'From cache'));
 	$w->{state}->on_load;
-	is(scalar @{ $w->{lookup}{calls} }, 0, 'kes pogodak: nema lookup-a');
-	is($w->{state}->snapshot->{status}, 'ready', 'kes pogodak: ready');
-	is($w->{state}->snapshot->{metadata}{album}, 'Iz kesa', 'kes pogodak: album');
+	is(scalar @{ $w->{lookup}{calls} }, 0, 'cache hit: no lookup');
+	is($w->{state}->snapshot->{status}, 'ready', 'cache hit: ready');
+	is($w->{state}->snapshot->{metadata}{album}, 'From cache', 'cache hit: album');
 }
 
-# offline: preskace MetaCache i trazi samo CD-Text/genericki
+# offline: skips MetaCache and asks only for CD-Text/generic
 {
 	my $w = world();
-	$w->{meta}->put($ID, mkresult(album => 'Iz kesa'));
+	$w->{meta}->put($ID, mkresult(album => 'From cache'));
 	$w->{state}->on_load(offline => 1);
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'offline: lookup uprkos kesu');
-	ok($w->{lookup}{calls}[0]{opt}{offline}, 'offline: Lookup dobija offline => 1');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'offline: lookup despite the cache');
+	ok($w->{lookup}{calls}[0]{opt}{offline}, 'offline: Lookup gets offline => 1');
 	my $gen = mkresult();
 	$gen->{disc}{source} = 'generic';
 	$gen->{disc}{album}  = 'Audio CD';
 	$w->{lookup}->last_cb->($gen);
-	is($w->{state}->snapshot->{metadata}{album}, 'Audio CD', 'offline: genericki');
-	is($w->{meta}->get($ID)->{disc}{album}, 'Iz kesa', 'offline rezultat ne prepisuje kes');
+	is($w->{state}->snapshot->{metadata}{album}, 'Audio CD', 'offline: generic');
+	is($w->{meta}->get($ID)->{disc}{album}, 'From cache', 'an offline result does not overwrite the cache');
 }
 
-# genericki rezultat (npr. nema mreze) se ne kesira
+# a generic result (for example no network) is not cached
 {
 	my $w = world();
 	$w->{state}->on_load;
 	my $gen = mkresult();
 	$gen->{disc}{source} = 'generic';
 	$w->{lookup}->last_cb->($gen);
-	ok(!$w->{meta}->get($ID), 'genericki rezultat nije kesiran');
+	ok(!$w->{meta}->get($ID), 'a generic result is not cached');
 }
 
-# greske drajva
+# drive errors
 {
 	my $w = world(toc_err => 'permission');
 	$w->{state}->on_load;
 	my $s = $w->{state}->snapshot;
 	is($s->{status}, 'error', 'permission -> error');
-	is($s->{errors}[0]{code}, 'permission', 'greska permission');
-	is(scalar @{ $w->{lookup}{calls} }, 0, 'bez lookup-a');
+	is($s->{errors}[0]{code}, 'permission', 'error permission');
+	is(scalar @{ $w->{lookup}{calls} }, 0, 'no lookup');
 
 	$w = world(toc_err => 'no_disc');
 	$w->{state}->on_load;
 	is($w->{state}->snapshot->{status}, 'empty', 'no_disc -> empty');
-	is($w->{state}->snapshot->{errors}[0]{code}, 'no_disc', 'greska no_disc');
+	is($w->{state}->snapshot->{errors}[0]{code}, 'no_disc', 'error no_disc');
 
 	$w = world(toc => $TOC_DATA);
 	$w->{state}->on_load;
-	is($w->{state}->snapshot->{status}, 'empty', 'data disk -> empty');
-	is($w->{state}->snapshot->{errors}[0]{code}, 'no_audio', 'greska no_audio');
+	is($w->{state}->snapshot->{status}, 'empty', 'data disc -> empty');
+	is($w->{state}->snapshot->{errors}[0]{code}, 'no_audio', 'error no_audio');
 }
 
-# ---------- omot ----------
+# ---------- cover ----------
 {
 	my $w = loaded(result => { cover_urls => [ 'http://caa/a', 'http://caa/b' ] });
-	is(scalar @{ $w->{covers} }, 1, 'omot se preuzima');
-	is_deeply($w->{covers}[0][0], [ 'http://caa/a', 'http://caa/b' ], 'omot: URL-ovi redom');
-	is($w->{covers}[0][1], $w->{meta}->cover_path($ID), 'omot ide u MetaCache::cover_path');
-	ok(!defined $w->{state}->snapshot->{cover_url}, 'pre preuzimanja nema cover_url');
+	is(scalar @{ $w->{covers} }, 1, 'the cover is downloaded');
+	is_deeply($w->{covers}[0][0], [ 'http://caa/a', 'http://caa/b' ], 'cover: URLs in order');
+	is($w->{covers}[0][1], $w->{meta}->cover_path($ID), 'the cover goes to MetaCache::cover_path');
+	ok(!defined $w->{state}->snapshot->{cover_url}, 'no cover_url before the download');
 	open my $fh, '>', $w->{meta}->cover_path($ID) or die $!;
 	print {$fh} 'jpg';
 	close $fh;
 	$w->{covers}[0][2]->(1);
-	is($w->{state}->snapshot->{cover_url}, "/plugins/AudioCD/cover/cd.$ID.jpg", 'cover_url posle preuzimanja');
-	ok(!exists $w->{state}->snapshot->{cover_path}, 'snapshot bez putanje fajla na serveru');
+	is($w->{state}->snapshot->{cover_url}, "/plugins/AudioCD/cover/cd.$ID.jpg", 'cover_url after the download');
+	ok(!exists $w->{state}->snapshot->{cover_path}, 'snapshot without the file path on the server');
 
-	# omot vec postoji: ne preuzima se ponovo
+	# the cover already exists: not downloaded again
 	my $w2 = world();
 	File::Path::make_path("$w2->{dir}/meta");
 	open $fh, '>', $w2->{meta}->cover_path($ID) or die $!;
 	close $fh;
 	$w2->{state}->on_load;
 	$w2->{lookup}->last_cb->(mkresult(cover_urls => ['http://caa/a']));
-	is(scalar @{ $w2->{covers} }, 0, 'postojeci omot se ne preuzima');
-	ok(defined $w2->{state}->snapshot->{cover_url}, 'postojeci omot: cover_url');
+	is(scalar @{ $w2->{covers} }, 0, 'an existing cover is not downloaded');
+	ok(defined $w2->{state}->snapshot->{cover_url}, 'existing cover: cover_url');
 }
 
 # ---------- select_release / edit ----------
@@ -315,42 +315,42 @@ sub loaded {
 	my ($ok, $err) = $st->select_release(2);
 	ok($ok, 'select_release(2)');
 	is($st->snapshot->{release_idx}, 2, 'release_idx 2');
-	is($st->snapshot->{metadata}{album}, 'Drugo izdanje 3', 'metapodaci izabranog izdanja');
-	is($w->{meta}->get($ID)->{selected}, 2, 'izbor sacuvan u kesu');
+	is($st->snapshot->{metadata}{album}, 'Other release 3', 'metadata of the chosen release');
+	is($w->{meta}->get($ID)->{selected}, 2, 'choice saved in the cache');
 	my $w3 = world();
 	$w3->{meta}->put($ID, { %{ mkresult(candidates => 3) }, selected => '2' });
 	$w3->{state}->on_load;
-	like(JSON::PP->new->encode({ i => $w3->{state}->snapshot->{release_idx} }), qr/"i":2\}/, 'release_idx je broj u JSON-u');
+	like(JSON::PP->new->encode({ i => $w3->{state}->snapshot->{release_idx} }), qr/"i":2\}/, 'release_idx is a number in JSON');
 	($ok, $err) = $st->select_release(7);
-	ok(!$ok, 'nepostojeci indeks odbijen');
-	is($err->{error}, 'bad_index', 'greska bad_index');
+	ok(!$ok, 'a missing index is refused');
+	is($err->{error}, 'bad_index', 'error bad_index');
 
-	($ok, $err) = $st->edit({ artist => 'Đorđe Balašević', album => 'Ćao', year => 1990,
-		tracks => [ { n => 1, title => 'Prva' }, { n => 2, title => 'Druga', artist => 'Gost' } ] });
+	($ok, $err) = $st->edit({ artist => 'Đorđe Balašević', album => 'Ça va', year => 1990,
+		tracks => [ { n => 1, title => 'First' }, { n => 2, title => 'Second', artist => 'Guest' } ] });
 	ok($ok, 'edit') or diag explain $err;
 	my $m = $st->snapshot->{metadata};
-	is($m->{artist}, 'Đorđe Balašević', 'edit: izvodjac');
-	is($m->{album}, 'Ćao', 'edit: album');
+	is($m->{artist}, 'Đorđe Balašević', 'edit: artist');
+	is($m->{album}, 'Ça va', 'edit: album');
 	is($m->{source}, 'manual', 'edit: source manual');
-	is($m->{tracks}[0]{title}, 'Prva', 'edit: naslov 1');
-	is($m->{tracks}[1]{artist}, 'Gost', 'edit: izvodjac pesme 2');
-	is($m->{tracks}[2]{title}, 'Pesma 3', 'edit: neizmenjena pesma ostaje');
-	is($m->{tracks}[0]{length}, 100, 'edit: trajanje ostaje');
-	is($m->{discid}, $ID, 'edit: discid ostaje');
-	is($w->{meta}->get($ID)->{disc}{album}, 'Ćao', 'edit sacuvan (manual pobedjuje)');
-	($ok, $err) = $st->edit('nije hash');
-	ok(!$ok, 'edit: los ulaz odbijen');
+	is($m->{tracks}[0]{title}, 'First', 'edit: title 1');
+	is($m->{tracks}[1]{artist}, 'Guest', 'edit: artist of track 2');
+	is($m->{tracks}[2]{title}, 'Track 3', 'edit: an unchanged track stays');
+	is($m->{tracks}[0]{length}, 100, 'edit: duration stays');
+	is($m->{discid}, $ID, 'edit: discid stays');
+	is($w->{meta}->get($ID)->{disc}{album}, 'Ça va', 'edit saved (manual wins)');
+	($ok, $err) = $st->edit('not a hash');
+	ok(!$ok, 'edit: bad input refused');
 
 	my $e = world();
 	($ok, $err) = $e->{state}->edit({ album => 'x' });
-	is($err->{error}, 'no_disc', 'edit bez diska -> no_disc');
+	is($err->{error}, 'no_disc', 'edit without a disc -> no_disc');
 
-	# rucna izmena, pa izbor izdanja: poslednji izbor korisnika pobedjuje (i posle ponovnog ucitavanja)
+	# a manual edit, then choosing a release: the user's last choice wins (also after a reload)
 	($ok, $err) = $st->select_release(1);
-	ok($ok, 'select_release posle edit-a');
-	is($st->snapshot->{metadata}{album}, 'Drugo izdanje 2', 'select_release: izabrano izdanje');
-	is($w->{meta}->get($ID)->{disc}{album}, 'Drugo izdanje 2', 'select_release posle edit-a: kes ima izdanje, ne rucnu izmenu');
-	is($w->{meta}->get($ID)->{disc}{source}, 'musicbrainz', 'select_release brise rucnu izmenu');
+	ok($ok, 'select_release after an edit');
+	is($st->snapshot->{metadata}{album}, 'Other release 2', 'select_release: the chosen release');
+	is($w->{meta}->get($ID)->{disc}{album}, 'Other release 2', 'select_release after an edit: the cache has the release, not the manual edit');
+	is($w->{meta}->get($ID)->{disc}{source}, 'musicbrainz', 'select_release deletes the manual edit');
 }
 
 # ---------- Play ----------
@@ -359,115 +359,115 @@ sub loaded {
 	my $st = $w->{state};
 	my ($ok, $err) = $st->request_play('aa:bb', 3);
 	ok($ok, 'request_play') or diag explain $err;
-	is(scalar @{ $w->{cache}{starts} }, 1, 'kes pokrenut');
-	is($w->{cache}{starts}[0]{n}, 3, 'kes pocinje od izabrane pesme');
-	is($w->{cache}{starts}[0]{disc}{discid}, $ID, 'kes dobija disk');
+	is(scalar @{ $w->{cache}{starts} }, 1, 'cache started');
+	is($w->{cache}{starts}[0]{n}, 3, 'the cache starts from the chosen track');
+	is($w->{cache}{starts}[0]{disc}{discid}, $ID, 'the cache gets the disc');
 	my $p = $w->{plays}[0];
-	is($p->[0], 'aa:bb', 'play: plejer');
-	is_deeply($p->[1], [ map { "audiocd://$ID/$_" } 1 .. 9 ], 'play: sve pesme');
-	is($p->[2], 2, 'play: start od izabrane (indeks 2)');
+	is($p->[0], 'aa:bb', 'play: player');
+	is_deeply($p->[1], [ map { "audiocd://$ID/$_" } 1 .. 9 ], 'play: all tracks');
+	is($p->[2], 2, 'play: start from the chosen one (index 2)');
 	is($st->drive_busy, 'cache', 'drive_busy cache');
 
-	# Review Focus 5: drugi Play istog diska (drugi plejer) koristi isti kes
+	# Review Focus 5: a second Play of the same disc (another player) uses the same cache
 	($ok, $err) = $st->request_play('cc:dd', 5);
-	ok($ok, 'drugi request_play');
-	is(scalar @{ $w->{cache}{starts} }, 2, 'drugi Play: isti kes, nadovezuje se');
-	is($w->{cache}{clears} + $w->{cache}{stops}, 0, 'drugi Play: kes se ne brise i ne zaustavlja');
-	is($w->{cache}{starts}[1]{disc}{discid}, $ID, 'drugi Play: isti disk');
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'nikad dva procesa na drajvu');
+	ok($ok, 'second request_play');
+	is(scalar @{ $w->{cache}{starts} }, 2, 'second Play: the same cache, continues');
+	is($w->{cache}{clears} + $w->{cache}{stops}, 0, 'second Play: the cache is not deleted or stopped');
+	is($w->{cache}{starts}[1]{disc}{discid}, $ID, 'second Play: the same disc');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'never two processes on the drive');
 
-	# Review Focus 5: rip dok traje kesiranje
+	# Review Focus 5: rip while caching runs
 	($ok, $err) = $st->request_rip(profile => 'fast');
-	ok(!$ok, 'rip dok se kesira odbijen');
-	is($err->{error}, 'drive_busy', 'rip dok se kesira: drive_busy');
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'rip nije dodat u red');
-	is($err->{busy}, 'cache', 'rip dok se kesira: busy cache');
-	is($w->{cache}{stops}, 0, 'rip bez stop_cache ne dira kes');
+	ok(!$ok, 'rip while caching is refused');
+	is($err->{error}, 'drive_busy', 'rip while caching: drive_busy');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'rip not added to the queue');
+	is($err->{busy}, 'cache', 'rip while caching: busy cache');
+	is($w->{cache}{stops}, 0, 'rip without stop_cache does not touch the cache');
 
-	# stop_cache sa neispravnim zahtevom: kes se ne prekida
+	# stop_cache with an invalid request: the cache is not stopped
 	($ok, $err) = $st->request_rip(profile => 'ultra', stop_cache => 1);
-	is($err->{error}, 'bad_args', 'stop_cache + los profil: bad_args');
-	is($w->{cache}{stops}, 0, 'stop_cache + los zahtev: kes ostaje');
+	is($err->{error}, 'bad_args', 'stop_cache + bad profile: bad_args');
+	is($w->{cache}{stops}, 0, 'stop_cache + bad request: the cache stays');
 
-	# stop_cache dok cd-paranoia jos umire: kes prekinut, rip ceka (drive_busy process)
+	# stop_cache while cd-paranoia is still dying: cache stopped, the rip waits (drive_busy process)
 	$w->{procs} = 1;
 	($ok, $err) = $st->request_rip(profile => 'fast', stop_cache => 1);
-	ok(!$ok, 'stop_cache: proces jos umire -> odbijeno');
+	ok(!$ok, 'stop_cache: the process is still dying -> refused');
 	is($err->{error}, 'drive_busy', 'stop_cache: drive_busy');
 	is($err->{busy}, 'process', 'stop_cache: busy process');
-	is($w->{cache}{stops}, 1, 'stop_cache: izvlacenje prekinuto');
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'stop_cache: rip jos nije u redu');
+	is($w->{cache}{stops}, 1, 'stop_cache: extraction stopped');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'stop_cache: the rip is not in the queue yet');
 	$w->{procs} = 0;
-	$w->{cache}{busy} = 1;    # Play opet pokrenuo izvlacenje
+	$w->{cache}{busy} = 1;    # Play started the extraction again
 
-	# kes kompletan -> rip moze
+	# cache complete -> rip can go
 	$w->{cache}->complete_all(9);
-	is($st->drive_busy, 'none', 'kes gotov -> none');
+	is($st->drive_busy, 'none', 'cache done -> none');
 	($ok, $err) = $st->request_rip(profile => 'fast');
-	ok($ok, 'rip posle kompletnog kesa') or diag explain $err;
+	ok($ok, 'rip after a complete cache') or diag explain $err;
 	is($st->drive_busy, 'rip', 'drive_busy rip');
 
-	# Play tokom ripa: disk je ceo u kesu -> radi
+	# Play during a rip: the whole disc is in the cache -> works
 	($ok, $err) = $st->request_play('aa:bb', 1);
-	ok($ok, 'Play tokom ripa radi kad je disk ceo u kesu');
+	ok($ok, 'Play during a rip works when the whole disc is in the cache');
 
-	# nepostojeca pesma
+	# missing track
 	($ok, $err) = $st->request_play('aa:bb', 42);
-	is($err->{error}, 'bad_track', 'nepostojeca pesma');
+	is($err->{error}, 'bad_track', 'missing track');
 }
 
-# Rip sa stop_cache dok se kesira za slusanje: izvlacenje prekinuto, rip u redu
+# Rip with stop_cache while caching for listening: extraction stopped, rip in the queue
 {
 	my $w = loaded();
 	my $st = $w->{state};
 	my ($ok, $err) = $st->request_play('aa:bb', 2);
-	ok($ok, 'Play pre ripa');
-	is($st->drive_busy, 'cache', 'kesira se');
+	ok($ok, 'Play before the rip');
+	is($st->drive_busy, 'cache', 'caching');
 	($ok, $err) = $st->request_rip(profile => 'fast', stop_cache => 1);
 	ok($ok, 'rip sa stop_cache') or diag explain $err;
-	is($w->{cache}{stops}, 1, 'rip sa stop_cache: izvlacenje prekinuto');
+	is($w->{cache}{stops}, 1, 'rip with stop_cache: extraction stopped');
 	is(scalar @{ $w->{ripper}{enq} }, 1, 'rip sa stop_cache: u redu');
-	is($st->drive_busy, 'rip', 'rip sa stop_cache: drajv ripuje');
+	is($st->drive_busy, 'rip', 'rip with stop_cache: the drive rips');
 
-	# stop_cache kad se ne kesira: nista se ne prekida
+	# stop_cache when not caching: nothing is stopped
 	$w = loaded();
 	($ok, $err) = $w->{state}->request_rip(profile => 'fast', stop_cache => 1);
-	ok($ok, 'stop_cache bez kesa: rip');
-	is($w->{cache}{stops}, 0, 'stop_cache bez kesa: Cache::stop nije pozvan');
+	ok($ok, 'stop_cache without a cache: rip');
+	is($w->{cache}{stops}, 0, 'stop_cache without a cache: Cache::stop not called');
 }
 
-# Play tokom ripa bez kesa -> drive_busy
+# Play during a rip without a cache -> drive_busy
 {
 	my $w = loaded();
 	my $st = $w->{state};
 	my ($ok, $err) = $st->request_rip(profile => 'balanced');
 	ok($ok, 'rip');
 	($ok, $err) = $st->request_play('aa:bb', 1);
-	ok(!$ok, 'Play tokom ripa odbijen');
-	is($err->{error}, 'drive_busy', 'Play tokom ripa: drive_busy');
-	is(scalar @{ $w->{cache}{starts} }, 0, 'kes nije pokrenut');
-	is(scalar @{ $w->{plays} }, 0, 'plejer nije dirnut');
+	ok(!$ok, 'Play during a rip refused');
+	is($err->{error}, 'drive_busy', 'Play during a rip: drive_busy');
+	is(scalar @{ $w->{cache}{starts} }, 0, 'cache not started');
+	is(scalar @{ $w->{plays} }, 0, 'player not touched');
 }
 
-# Play/rip bez diska, bez alata
+# Play/rip without a disc, without tools
 {
 	my $w = world();
 	my ($ok, $err) = $w->{state}->request_play('aa:bb', 1);
-	is($err->{error}, 'no_disc', 'Play bez diska');
+	is($err->{error}, 'no_disc', 'Play without a disc');
 	($ok, $err) = $w->{state}->request_rip;
-	is($err->{error}, 'no_disc', 'rip bez diska');
+	is($err->{error}, 'no_disc', 'rip without a disc');
 
 	$w = loaded(missing => ['cyanrip', 'flac']);
 	($ok, $err) = $w->{state}->request_rip;
-	is($err->{error}, 'missing_tools', 'rip bez cyanrip-a');
-	is_deeply($err->{tools}, ['cyanrip'], 'rip: koji alat fali');
+	is($err->{error}, 'missing_tools', 'rip without cyanrip');
+	is_deeply($err->{tools}, ['cyanrip'], 'rip: which tool is missing');
 	($ok, $err) = $w->{state}->request_play('aa:bb', 1);
-	is($err->{error}, 'missing_tools', 'Play bez flac-a');
+	is($err->{error}, 'missing_tools', 'Play without flac');
 	is_deeply($w->{state}->snapshot->{missing_tools},
-		[ { tool => 'cyanrip', package => 'cyanrip' }, { tool => 'flac', package => 'flac' } ], 'snapshot: missing_tools sa paketom');
+		[ { tool => 'cyanrip', package => 'cyanrip' }, { tool => 'flac', package => 'flac' } ], 'snapshot: missing_tools with the package');
 }
 
-# ---------- rip argumenti ----------
+# ---------- rip arguments ----------
 {
 	my $w = loaded(prefs => { quietDrive => 1, quietSpeed => 4, driveOffset => '6', ejectAfterRip => 1 });
 	open my $fh, '>', $w->{meta}->cover_path($ID) or die $!;
@@ -475,153 +475,153 @@ sub loaded {
 	my ($ok, $err) = $w->{state}->request_rip(profile => 'secure', flac => 8);
 	ok($ok, 'rip');
 	my $a = $w->{ripper}{enq}[0];
-	is($a->{profile}, 'secure', 'rip: profil');
-	is($a->{disc}{album}, 'The Story of Jazz', 'rip: disk');
+	is($a->{profile}, 'secure', 'rip: profile');
+	is($a->{disc}{album}, 'The Story of Jazz', 'rip: disc');
 	is($a->{toc}, $TOC, 'rip: toc');
-	is($a->{device}, '/dev/cdrom', 'rip: uredjaj');
-	is($a->{rips_dir}, "$w->{dir}/rips", 'rip: podrazumevani folder');
-	is($a->{quiet_speed}, 4, 'rip: tisi drajv');
-	is($a->{offset}, '6', 'rip: ofset');
-	is($a->{eject_after}, 1, 'rip: eject iz prefs-a');
-	is($a->{cover_src}, $w->{meta}->cover_path($ID), 'rip: omot');
-	ok(!exists $a->{flac_level}, 'rip: bez flac nivoa (Ruling 15)');
+	is($a->{device}, '/dev/cdrom', 'rip: device');
+	is($a->{rips_dir}, "$w->{dir}/rips", 'rip: default folder');
+	is($a->{quiet_speed}, 4, 'rip: quieter drive');
+	is($a->{offset}, '6', 'rip: offset');
+	is($a->{eject_after}, 1, 'rip: eject from the prefs');
+	is($a->{cover_src}, $w->{meta}->cover_path($ID), 'rip: cover');
+	ok(!exists $a->{flac_level}, 'rip: no flac level (Ruling 15)');
 
 	$w = loaded();
 	($ok, $err) = $w->{state}->request_rip(dir => '/mnt/x', eject => 0);
 	$a = $w->{ripper}{enq}[0];
-	is($a->{rips_dir}, '/mnt/x', 'rip: folder iz zahteva');
-	is($a->{profile}, 'balanced', 'rip: podrazumevani profil iz prefs-a');
-	ok(!defined $a->{quiet_speed}, 'rip: bez tiseg drajva');
-	ok(!defined $a->{offset}, 'rip: prazan ofset -> undef');
+	is($a->{rips_dir}, '/mnt/x', 'rip: folder from the request');
+	is($a->{profile}, 'balanced', 'rip: default profile from the prefs');
+	ok(!defined $a->{quiet_speed}, 'rip: no quieter drive');
+	ok(!defined $a->{offset}, 'rip: empty offset -> undef');
 	is($a->{eject_after}, 0, 'rip: eject 0');
-	ok(!defined $a->{cover_src}, 'rip: bez omota');
+	ok(!defined $a->{cover_src}, 'rip: no cover');
 
-	($ok, $err) = $w->{state}->request_rip(dir => 'relativno');
-	is($err->{error}, 'bad_args', 'rip: relativan folder odbijen');
+	($ok, $err) = $w->{state}->request_rip(dir => 'relative');
+	is($err->{error}, 'bad_args', 'rip: a relative folder is refused');
 
-	# dir: samo ispod foldera za rip-ove ili LMS muzickog foldera
+	# dir: only below the rips folder or an LMS music folder
 	$w = loaded();
 	($ok, $err) = $w->{state}->request_rip(dir => '/etc/cron.d');
-	ok(!$ok, 'rip: folder van rips/muzickih foldera odbijen');
+	ok(!$ok, 'rip: a folder outside the rips/music folders is refused');
 	is($err->{error}, 'rip_dir_outside', 'rip: rip_dir_outside');
-	is($err->{field}, 'dir', 'rip: polje dir');
+	is($err->{field}, 'dir', 'rip: field dir');
 	($ok, $err) = $w->{state}->request_rip(dir => '/mntx/a');
-	is($err->{error}, 'rip_dir_outside', 'rip: /mntx nije ispod /mnt');
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'rip: nista u redu');
-	($ok, $err) = $w->{state}->request_rip(dir => "$w->{dir}/rips/Posebno");
-	ok($ok, 'rip: podfolder foldera za rip-ove radi') or diag explain $err;
+	is($err->{error}, 'rip_dir_outside', 'rip: /mntx is not below /mnt');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'rip: nothing in the queue');
+	($ok, $err) = $w->{state}->request_rip(dir => "$w->{dir}/rips/Special");
+	ok($ok, 'rip: a subfolder of the rips folder works') or diag explain $err;
 	$w = loaded(media => []);
 	($ok, $err) = $w->{state}->request_rip(dir => '/mnt/x');
-	is($err->{error}, 'rip_dir_outside', 'rip: bez muzickih foldera samo rips folder');
+	is($err->{error}, 'rip_dir_outside', 'rip: without music folders only the rips folder');
 
 	$w = loaded();
 	$w->{ripper}{err} = { error => 'no_space', needed => 500, free => 100 };
 	($ok, $err) = $w->{state}->request_rip;
-	is_deeply($err, { error => 'no_space', needed => 500, free => 100 }, 'rip: greska Ripper-a se prosledjuje');
+	is_deeply($err, { error => 'no_space', needed => 500, free => 100 }, 'rip: the Ripper error is passed on');
 }
 
-# ---------- Review Focus 1: izbacivanje tokom posla ----------
+# ---------- Review Focus 1: eject during a job ----------
 {
 	my $w = loaded();
 	my $st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	$st->on_eject;
 	my $s = $st->snapshot;
-	is($s->{status}, 'empty', 'eject tokom kesiranja -> empty');
-	ok(!defined $s->{discid}, 'stari discid nije prikazan');
-	ok(!defined $s->{metadata}, 'stari metapodaci nisu prikazani');
-	is_deeply($s->{releases}, [], 'nema izdanja');
+	is($s->{status}, 'empty', 'eject during caching -> empty');
+	ok(!defined $s->{discid}, 'the old discid is not shown');
+	ok(!defined $s->{metadata}, 'the old metadata is not shown');
+	is_deeply($s->{releases}, [], 'no releases');
 	ok($w->{cache}{stops} >= 1, 'Cache::stop');
-	is($w->{cache}{clears}, 0, 'eject: Cache::clear se NE zove (kes ostaje)');
-	is($w->{cache}->discid, $ID, 'eject: kes diska ostaje');
-	is($s->{cache}{discid}, $ID, 'eject: snapshot nosi cache.discid');
+	is($w->{cache}{clears}, 0, 'eject: Cache::clear is NOT called (the cache stays)');
+	is($w->{cache}->discid, $ID, 'eject: the disc cache stays');
+	is($s->{cache}{discid}, $ID, 'eject: the snapshot carries cache.discid');
 
 	$w = loaded();
 	$st = $w->{state};
 	$w->{cache}->complete_all(9);
 	$st->request_rip;
 	$st->on_eject;
-	is_deeply($w->{ripper}{aborts}, ['ejected'], "eject tokom ripa -> abort_all('ejected')");
-	is($st->snapshot->{status}, 'empty', 'eject tokom ripa -> empty');
-	is($st->drive_busy, 'none', 'drajv slobodan');
+	is_deeply($w->{ripper}{aborts}, ['ejected'], "eject during a rip -> abort_all('ejected')");
+	is($st->snapshot->{status}, 'empty', 'eject during a rip -> empty');
+	is($st->drive_busy, 'none', 'drive free');
 
-	# zakasneli lookup posle izbacivanja se ignorise
+	# a late lookup after an eject is ignored
 	$w = world();
 	$st = $w->{state};
 	$st->on_load;
 	my $cb = $w->{lookup}->last_cb;
 	$st->on_eject;
 	$cb->(mkresult());
-	is($st->snapshot->{status}, 'empty', 'zakasneli lookup posle eject-a ignorisan');
-	ok(!defined $st->snapshot->{discid}, 'zakasneli lookup: nema discid');
+	is($st->snapshot->{status}, 'empty', 'a late lookup after an eject is ignored');
+	ok(!defined $st->snapshot->{discid}, 'late lookup: no discid');
 
-	# zamenjen disk: novi disk prekida posao starog
+	# a replaced disc: the new disc stops the old one's job
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	my $reads = $w->{reads};
 	my ($lok, $lerr) = $st->on_load(force => 1);
-	is($lerr->{error}, 'drive_busy', 'force load tokom kesiranja -> drive_busy');
-	is($w->{reads}, $reads, 'force load tokom kesiranja: nema TOC-a');
+	is($lerr->{error}, 'drive_busy', 'force load during caching -> drive_busy');
+	is($w->{reads}, $reads, 'force load during caching: no TOC');
 	$st->on_load;
-	is($w->{reads}, $reads + 1, 'load tokom kesiranja: TOC se poredi');
-	is($st->snapshot->{status}, 'ready', 'isti disk: stanje ostaje');
-	is($st->drive_busy, 'cache', 'isti disk: izvlacenje nastavlja');
+	is($w->{reads}, $reads + 1, 'load during caching: the TOC is compared');
+	is($st->snapshot->{status}, 'ready', 'same disc: the state stays');
+	is($st->drive_busy, 'cache', 'same disc: extraction continues');
 	$w->{toc} = undef; $w->{toc_err} = 'io';
 	$st->on_load;
-	is($st->drive_busy, 'cache', 'TOC greska tokom kesiranja: izvlacenje nastavlja');
-	is_deeply($w->{released}, [], '...plejeri se ne diraju');
+	is($st->drive_busy, 'cache', 'TOC error during caching: extraction continues');
+	is_deeply($w->{released}, [], '...players are not touched');
 	$w->{toc} = $TOC2; delete $w->{toc_err};
 	$st->on_load;
-	is_deeply($w->{released}, [ [ $ID, 1 ] ], 'zamenjen disk tokom kesiranja: plejeri staju pre kesa');
-	is($w->{cache}{busy}, 0, 'zamenjen disk: izvlacenje prekinuto');
-	ok($w->{cache}{clears} >= 1, 'zamenjen disk: kes starog obrisan');
-	is($st->snapshot->{status}, 'reading', 'zamenjen disk: reading');
-	isnt($st->snapshot->{discid}, $ID, 'zamenjen disk: novi discid');
-	ok(!defined $st->snapshot->{metadata}, 'zamenjen disk: nema starih metapodataka');
+	is_deeply($w->{released}, [ [ $ID, 1 ] ], 'disc replaced during caching: players stop before the cache');
+	is($w->{cache}{busy}, 0, 'disc replaced: extraction stopped');
+	ok($w->{cache}{clears} >= 1, 'disc replaced: the old cache deleted');
+	is($st->snapshot->{status}, 'reading', 'disc replaced: reading');
+	isnt($st->snapshot->{discid}, $ID, 'disc replaced: new discid');
+	ok(!defined $st->snapshot->{metadata}, 'disc replaced: no old metadata');
 
-	# eject komanda: prekida poslove i izbacuje
+	# eject command: stops jobs and ejects
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_rip;
 	$st->eject;
-	is_deeply($w->{ripper}{aborts}, ['ejected'], 'eject komanda: abort_all');
-	is($w->{ejects}, 1, 'eject komanda: drajv izbacen');
-	is($st->snapshot->{status}, 'empty', 'eject komanda: empty');
+	is_deeply($w->{ripper}{aborts}, ['ejected'], 'eject command: abort_all');
+	is($w->{ejects}, 1, 'eject command: drive ejected');
+	is($st->snapshot->{status}, 'empty', 'eject command: empty');
 }
 
-# ---------- kes ostaje posle izbacivanja ----------
+# ---------- the cache stays after an eject ----------
 {
-	# eject komanda: izvlacenje se zaustavlja, kes se ne brise
+	# eject command: extraction stops, the cache is not deleted
 	my $w = loaded();
 	my $st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	$w->{cache}{done} = { 1 => 1 };
 	$st->eject;
-	is($w->{cache}{clears}, 0, 'eject komanda: kes nije obrisan');
-	ok($w->{cache}{stops} >= 1, 'eject komanda: izvlacenje zaustavljeno');
+	is($w->{cache}{clears}, 0, 'eject command: cache not deleted');
+	ok($w->{cache}{stops} >= 1, 'eject command: extraction stopped');
 	my $s = $st->snapshot;
-	is($s->{status}, 'empty', 'eject komanda: empty');
-	is($s->{cache}{discid}, $ID, 'eject komanda: cache.discid u snapshot-u');
-	is_deeply($s->{cache}{done}, [1], 'eject komanda: done lista u snapshot-u');
+	is($s->{status}, 'empty', 'eject command: empty');
+	is($s->{cache}{discid}, $ID, 'eject command: cache.discid in the snapshot');
+	is_deeply($s->{cache}{done}, [1], 'eject command: done list in the snapshot');
 
-	# eject_event i polling: isto
+	# eject_event and polling: the same
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	$w->{cache}{busy} = 0;
 	$w->{drive} = [ 2, undef ];
 	$st->on_eject_event;
-	is($w->{cache}{clears}, 0, 'eject_event: kes nije obrisan');
-	is($w->{cache}->discid, $ID, 'eject_event: kes diska ostaje');
+	is($w->{cache}{clears}, 0, 'eject_event: cache not deleted');
+	is($w->{cache}->discid, $ID, 'eject_event: the disc cache stays');
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	$w->{cache}{busy} = 0;
 	$st->on_drive_status(2, undef);
-	is($w->{cache}{clears}, 0, 'polling bez diska: kes nije obrisan');
+	is($w->{cache}{clears}, 0, 'polling without a disc: cache not deleted');
 
-	# isti disk ponovo: nastavlja izvlacenje preostalih pesama, bez brisanja
+	# the same disc again: continues extracting the remaining tracks, without deleting
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
@@ -631,11 +631,11 @@ sub loaded {
 	my $starts = scalar @{ $w->{cache}{starts} };
 	$st->on_drive_status(4, undef);
 	$w->{lookup}->last_cb->(mkresult());
-	is($w->{cache}{clears}, 0, 'isti disk ponovo: kes nije obrisan');
-	is(scalar @{ $w->{cache}{starts} }, $starts + 1, 'isti disk ponovo: izvlacenje nastavljeno');
-	is_deeply($w->{cache}{done}, { 1 => 1 }, 'isti disk ponovo: gotove pesme ostaju');
+	is($w->{cache}{clears}, 0, 'same disc again: cache not deleted');
+	is(scalar @{ $w->{cache}{starts} }, $starts + 1, 'same disc again: extraction continued');
+	is_deeply($w->{cache}{done}, { 1 => 1 }, 'same disc again: finished tracks stay');
 
-	# isti disk, kes kompletan: nema novog start-a
+	# the same disc, cache complete: no new start
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
@@ -644,19 +644,19 @@ sub loaded {
 	my $s0 = scalar @{ $w->{cache}{starts} };
 	$st->on_load;
 	$w->{lookup}->last_cb->(mkresult());
-	is(scalar @{ $w->{cache}{starts} }, $s0, 'isti disk ponovo sa kompletnim kesom: nema novog start-a');
+	is(scalar @{ $w->{cache}{starts} }, $s0, 'same disc again with a complete cache: no new start');
 
-	# drugi disk: kes starog se brise tek tada
+	# another disc: only then is the old cache deleted
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	$st->eject;
 	$w->{eject_done}->();
-	is($w->{cache}{clears}, 0, 'drugi disk: pre ubacivanja kes jos postoji');
+	is($w->{cache}{clears}, 0, 'another disc: before insertion the cache still exists');
 	$w->{toc} = $TOC2;
 	$st->on_load;
-	ok($w->{cache}{clears} >= 1, 'drugi disk: kes starog diska obrisan');
-	ok(!defined $w->{cache}->discid, 'drugi disk: nema starog discid-a u kesu');
+	ok($w->{cache}{clears} >= 1, 'another disc: the old disc cache deleted');
+	ok(!defined $w->{cache}->discid, 'another disc: no old discid in the cache');
 }
 
 # ---------- polling ----------
@@ -664,83 +664,83 @@ sub loaded {
 	my $w = world();
 	my $st = $w->{state};
 	$st->on_drive_status(4, undef);    # CDS_DISC_OK
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'polling: disk ubacen -> load');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'polling: disc inserted -> load');
 	$st->on_drive_status(4, undef);
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'polling: isti status -> nista');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'polling: same status -> nothing');
 	$w->{lookup}->last_cb->(mkresult());
 	$st->on_drive_status(2, undef);    # CDS_TRAY_OPEN
-	is($st->snapshot->{status}, 'empty', 'polling: disk izvadjen -> eject_event');
+	is($st->snapshot->{status}, 'empty', 'polling: disc removed -> eject_event');
 
-	# dok traje rip polling ne radi nista
+	# while a rip runs, polling does nothing
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_rip;
 	$st->on_drive_status(1, undef);
-	is($st->snapshot->{status}, 'ready', 'polling: ne radi dok traje rip');
+	is($st->snapshot->{status}, 'ready', 'polling: does nothing while a rip runs');
 
-	# disk izvadjen dugmetom na drajvu dok se pesme izvlace
+	# disc removed with the drive button while tracks are being extracted
 	$w = loaded(prefs => { onInsert => 'play' });
 	$st = $w->{state};
 	$st->on_drive_status(4, undef);
 	$st->request_play('aa:bb', 1);
 	my $rd = $w->{reads};
 	$st->on_drive_status(4, undef);
-	is($w->{reads}, $rd, 'kesiranje: isti status ne cita TOC');
+	is($w->{reads}, $rd, 'caching: the same status does not read the TOC');
 	$st->on_drive_status(3, undef);
 	$st->on_drive_status(undef, 'io');
-	is($st->drive_busy, 'cache', 'kesiranje: not ready i greska ne prekidaju');
+	is($st->drive_busy, 'cache', 'caching: not ready and an error do not stop it');
 	$st->on_drive_status(4, undef);
-	is($w->{reads}, $rd + 1, 'kesiranje: DISC_OK posle toga poredi TOC');
-	is($st->drive_busy, 'cache', 'isti disk: izvlacenje nastavlja');
+	is($w->{reads}, $rd + 1, 'caching: DISC_OK after that compares the TOC');
+	is($st->drive_busy, 'cache', 'same disc: extraction continues');
 	for my $code (1, 2) {
 		$w = loaded(prefs => { onInsert => 'play' });
 		$st = $w->{state};
 		$st->on_drive_status(4, undef);
 		$st->request_play('aa:bb', 1);
 		$st->on_drive_status($code, undef);
-		is($st->snapshot->{status}, 'empty', "kesiranje, status $code: disk izvadjen, ekran prazan");
-		is($w->{cache}{busy}, 0, '...izvlacenje prekinuto');
-		is_deeply($w->{released}, [ [ $ID, 1 ] ], '...plejeri staju pre kesa');
+		is($st->snapshot->{status}, 'empty', "caching, status $code: disc removed, screen empty");
+		is($w->{cache}{busy}, 0, '...extraction stopped');
+		is_deeply($w->{released}, [ [ $ID, 1 ] ], '...players stop before the cache');
 		my $plays = scalar @{ $w->{plays} };
 		$w->{toc} = $TOC2;
 		$st->on_drive_status(4, undef);
-		isnt($st->snapshot->{discid}, $ID, '...drugi disk se cita');
+		isnt($st->snapshot->{discid}, $ID, '...the other disc is read');
 		$w->{lookup}->last_cb->(mkresult(discid => $st->snapshot->{discid}, tracks => 3));
-		is(scalar @{ $w->{plays} }, $plays + 1, '...i pusta se sam');
-		is($w->{cache}{clears}, 1, '...kes starog je obrisan');
+		is(scalar @{ $w->{plays} }, $plays + 1, '...and plays by itself');
+		is($w->{cache}{clears}, 1, '...the old cache is deleted');
 	}
 	$w = loaded();
 	$w->{state}->request_play('aa:bb', 1);
 	$w->{toc} = undef; $w->{toc_err} = 'no_disc';
 	$w->{state}->on_load;
-	is($w->{state}->snapshot->{status}, 'empty', 'load tokom kesiranja, TOC kaze nema diska: empty');
-	is_deeply($w->{released}, [ [ $ID, 1 ] ], '...plejeri staju');
+	is($w->{state}->snapshot->{status}, 'empty', 'load during caching, the TOC says no disc: empty');
+	is_deeply($w->{released}, [ [ $ID, 1 ] ], '...players stop');
 
-	# autoLoad iskljucen: ubacen disk se ne cita sam
+	# autoLoad off: an inserted disc is not read by itself
 	$w = world(prefs => { autoLoad => 0 });
 	$w->{state}->on_drive_status(4, undef);
-	is(scalar @{ $w->{lookup}{calls} }, 0, 'autoLoad 0: nema automatskog citanja');
+	is(scalar @{ $w->{lookup}{calls} }, 0, 'autoLoad 0: no automatic reading');
 }
 
 # ---------- auto-rip ----------
 {
 	my $w = loaded(prefs => { onInsert => 'rip', autoRipProfile => 'secure' });
-	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip: rip posle lookup-a');
-	is($w->{ripper}{enq}[0]{profile}, 'secure', 'autoRip: profil autoRipProfile');
+	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip: rip after the lookup');
+	is($w->{ripper}{enq}[0]{profile}, 'secure', 'autoRip: profile autoRipProfile');
 
 	$w = world(prefs => { onInsert => 'rip' });
 	$w->{ripper}{history} = [ { id => 'old', discid => $ID, result => 'ok' } ];
 	$w->{state}->on_load;
 	$w->{lookup}->last_cb->(mkresult());
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'autoRip: disk vec uspesno ripovan -> ne ponavlja');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'autoRip: disc already ripped successfully -> no repeat');
 
 	$w = loaded(prefs => { onInsert => 'none' });
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'onInsert none: nema ripa');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'onInsert none: no rip');
 }
 
 # ---------- onInsert = play ----------
 {
-	my $ins = sub {    # prazan drajv -> ubacen disk -> lookup
+	my $ins = sub {    # empty drive -> disc inserted -> lookup
 		my ($w) = @_;
 		$w->{state}->on_drive_status(1, undef);
 		$w->{state}->on_drive_status(4, undef);
@@ -748,42 +748,42 @@ sub loaded {
 		return $w;
 	};
 	my $w = $ins->(world(prefs => { onInsert => 'play' }));
-	is(scalar @{ $w->{plays} }, 1, 'play: ubacen disk se pusta');
-	is($w->{plays}[0][0], 'aa:bb', 'play: izabrani plejer');
-	is($w->{plays}[0][2], 0, 'play: od prve pesme');
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'play: nema ripa');
+	is(scalar @{ $w->{plays} }, 1, 'play: an inserted disc plays');
+	is($w->{plays}[0][0], 'aa:bb', 'play: the chosen player');
+	is($w->{plays}[0][2], 0, 'play: from the first track');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'play: no rip');
 
 	$w = $ins->(world(prefs => { onInsert => 'rip' }));
-	is(scalar @{ $w->{plays} }, 0, 'rip: nema pustanja');
+	is(scalar @{ $w->{plays} }, 0, 'rip: no playback');
 	is(scalar @{ $w->{ripper}{enq} }, 1, 'rip: rip');
 	$w = $ins->(world());
-	is(scalar(@{ $w->{plays} }) + scalar(@{ $w->{ripper}{enq} }), 0, 'none: nista');
+	is(scalar(@{ $w->{plays} }) + scalar(@{ $w->{ripper}{enq} }), 0, 'none: nothing');
 
-	$w = world(prefs => { onInsert => 'play' });    # LMS pokrenut sa diskom u drajvu
+	$w = world(prefs => { onInsert => 'play' });    # LMS started with a disc in the drive
 	$w->{state}->on_drive_status(3, undef);
 	$w->{state}->on_drive_status(4, undef);
 	$w->{lookup}->last_cb->(mkresult());
-	is(scalar @{ $w->{plays} }, 0, 'play: disk zatecen pri startu se ne pusta');
+	is(scalar @{ $w->{plays} }, 0, 'play: a disc found at startup does not play');
 	$w->{state}->on_load(force => 1);
 	$w->{lookup}->last_cb->(mkresult());
-	is(scalar @{ $w->{plays} }, 0, 'play: ponovno citanje istog diska se ne pusta');
+	is(scalar @{ $w->{plays} }, 0, 'play: rereading the same disc does not play');
 
 	$w = $ins->(world(prefs => { onInsert => 'play' }));
 	$w->{cache}->complete_all(9);
 	$w->{state}->on_load(force => 1);
 	$w->{lookup}->last_cb->(mkresult());
-	is(scalar @{ $w->{plays} }, 1, 'play: posle pustanja ponovno citanje ne pusta opet');
+	is(scalar @{ $w->{plays} }, 1, 'play: after playback a reread does not play again');
 	$w->{state}->on_drive_status(2, undef);
-	$w->{state}->on_drive_status(4, undef);    # metapodaci iz kesa
-	is(scalar @{ $w->{plays} }, 2, 'play: isti disk stvarno ponovo ubacen se pusta');
+	$w->{state}->on_drive_status(4, undef);    # metadata from the cache
+	is(scalar @{ $w->{plays} }, 2, 'play: the same disc really inserted again plays');
 
 	$w = world(prefs => { onInsert => 'play' });
-	$w->{auto_player} = [ undef, 'vec svira' ];
+	$w->{auto_player} = [ undef, 'already playing' ];
 	$ins->($w);
-	is(scalar @{ $w->{plays} }, 0, 'play: zauzet plejer se ne prekida');
+	is(scalar @{ $w->{plays} }, 0, 'play: a busy player is not interrupted');
 	$w->{auto_player} = [ 'aa:bb', undef ];
 	$w->{state}->on_jobs_changed;
-	is(scalar @{ $w->{plays} }, 0, 'play: kasnije oslobodjen plejer ne krece sam');
+	is(scalar @{ $w->{plays} }, 0, 'play: a player freed later does not start by itself');
 
 	for my $k (qw(cdinfo procs)) {
 		$w = world(prefs => { onInsert => 'play' });
@@ -791,14 +791,14 @@ sub loaded {
 		$w->{state}->on_drive_status(4, undef);
 		$w->{$k} = 1;
 		$w->{lookup}->last_cb->(mkresult());
-		is(scalar @{ $w->{plays} }, 0, "play: ceka ($k)");
+		is(scalar @{ $w->{plays} }, 0, "play: waits ($k)");
 		$w->{$k} = 0;
 		$w->{state}->on_jobs_changed;
 		$w->{state}->on_lookup_idle;
-		is(scalar @{ $w->{plays} }, 1, "play: posle cekanja jednom ($k)");
+		is(scalar @{ $w->{plays} }, 1, "play: once after waiting ($k)");
 	}
 
-	$w = world(prefs => { onInsert => 'play' });    # izbacen dok se ceka
+	$w = world(prefs => { onInsert => 'play' });    # ejected while waiting
 	$w->{state}->on_drive_status(1, undef);
 	$w->{state}->on_drive_status(4, undef);
 	$w->{cdinfo} = 1;
@@ -806,34 +806,34 @@ sub loaded {
 	$w->{cdinfo} = 0;
 	$w->{state}->on_eject;
 	$w->{state}->on_jobs_changed;
-	is(scalar @{ $w->{plays} }, 0, 'play: izbacen disk ponistava odlozeno pustanje');
+	is(scalar @{ $w->{plays} }, 0, 'play: an ejected disc cancels the postponed playback');
 }
 
-# ---------- obavestenje na kraju ripa ----------
+# ---------- notification at the end of a rip ----------
 {
 	my $w = loaded();
 	my $st = $w->{state};
 	$w->{ripper}{history} = [ { id => 'r1', result => 'ok', album => 'A' } ];
 	$st->on_rip_change;
-	is(scalar @{ $w->{notes} }, 1, 'obavestenje za zavrsen rip');
-	is($w->{notes}[0]{id}, 'r1', 'obavestenje: unos istorije');
+	is(scalar @{ $w->{notes} }, 1, 'notification for a finished rip');
+	is($w->{notes}[0]{id}, 'r1', 'notification: history entry');
 	$st->on_rip_change;
-	is(scalar @{ $w->{notes} }, 1, 'isti unos se ne javlja dvaput');
+	is(scalar @{ $w->{notes} }, 1, 'the same entry is not reported twice');
 	unshift @{ $w->{ripper}{history} }, { id => 'r2', result => 'cancelled' };
 	$st->on_rip_change;
-	is(scalar @{ $w->{notes} }, 1, 'otkazan rip bez obavestenja');
+	is(scalar @{ $w->{notes} }, 1, 'a cancelled rip without a notification');
 	$w->{prefs}{notify} = 0;
 	unshift @{ $w->{ripper}{history} }, { id => 'r3', result => 'error' };
 	$st->on_rip_change;
-	is(scalar @{ $w->{notes} }, 1, 'notify 0: bez obavestenja');
+	is(scalar @{ $w->{notes} }, 1, 'notify 0: no notification');
 
-	# stara istorija pri startu se ne javlja
+	# old history at startup is not reported
 	my $w2 = world(history => [ { id => 'old', result => 'ok' } ]);
 	$w2->{state}->on_rip_change;
-	is(scalar @{ $w2->{notes} }, 0, 'stara istorija se ne javlja');
+	is(scalar @{ $w2->{notes} }, 0, 'old history is not reported');
 }
 
-# ---------- Review Focus 4: gasenje ----------
+# ---------- Review Focus 4: shutdown ----------
 {
 	my $w = loaded();
 	my $st = $w->{state};
@@ -841,31 +841,31 @@ sub loaded {
 	File::Path::make_path("$w->{dir}/rips/.audiocd-tmp/rip-1");
 	$st->shutdown;
 	is($w->{kills}, 1, 'shutdown: kill_all');
-	is_deeply($w->{ripper}{shutdowns}, ['shutdown'], 'shutdown: istorija ripa pre kill_all');
+	is_deeply($w->{ripper}{shutdowns}, ['shutdown'], 'shutdown: rip history before kill_all');
 	is_deeply($w->{ripper}{order}, [qw(ripper kill_all)], 'shutdown: ripper pa kill_all');
 	ok($w->{cache}{clears} >= 1, 'shutdown: Cache::clear');
-	ok(!-e "$w->{dir}/rips/.audiocd-tmp/rip-1", 'shutdown: tmp ripa obrisan');
+	ok(!-e "$w->{dir}/rips/.audiocd-tmp/rip-1", 'shutdown: the rip tmp deleted');
 
 	my $w2 = world();
 	$w2->{state}->on_load;
 	my $cb = $w2->{lookup}->last_cb;
 	$w2->{state}->shutdown;
 	$cb->(mkresult(cover_urls => ['http://x']));
-	is(scalar @{ $w2->{covers} }, 0, 'posle shutdown-a zakasneli lookup nema efekta');
+	is(scalar @{ $w2->{covers} }, 0, 'after shutdown a late lookup has no effect');
 }
 
 # ---------- disc_info ----------
 {
 	my $w = loaded();
-	is($w->{state}->disc_info($ID)->{album}, 'The Story of Jazz', 'disc_info: trenutni disk');
-	ok(!defined $w->{state}->disc_info('x' x 28), 'disc_info: nepoznat disk');
+	is($w->{state}->disc_info($ID)->{album}, 'The Story of Jazz', 'disc_info: the current disc');
+	ok(!defined $w->{state}->disc_info('x' x 28), 'disc_info: unknown disc');
 	$w->{state}->on_eject;
-	is($w->{state}->disc_info($ID)->{album}, 'The Story of Jazz', 'disc_info: posle eject-a iz MetaCache-a');
+	is($w->{state}->disc_info($ID)->{album}, 'The Story of Jazz', 'disc_info: after an eject from MetaCache');
 }
 
-# ---------- fix round 1: cd-info (lookup) cuva drajv ----------
+# ---------- fix round 1: cd-info (lookup) guards the drive ----------
 {
-	# load (force/offline) dok traje rip ili kes -> drive_busy, bez ioctl-a
+	# load (force/offline) while a rip or the cache runs -> drive_busy, no ioctl
 	my $w = loaded();
 	my $st = $w->{state};
 	$w->{cache}->complete_all(9);
@@ -873,120 +873,120 @@ sub loaded {
 	my $reads = $w->{reads};
 	for my $o ([ force => 1 ], [ offline => 1 ], []) {
 		my ($ok, $err) = $st->on_load(@$o);
-		is($err->{error}, 'drive_busy', "load (@$o) tokom ripa -> drive_busy");
+		is($err->{error}, 'drive_busy', "load (@$o) during a rip -> drive_busy");
 	}
-	is($w->{reads}, $reads, 'load tokom ripa: nema read_toc');
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'load tokom ripa: nema lookup-a');
+	is($w->{reads}, $reads, 'load during a rip: no read_toc');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'load during a rip: no lookup');
 
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	my ($ok, $err) = $st->on_load(force => 1);
-	is($err->{error}, 'drive_busy', 'force load tokom kesiranja -> drive_busy');
+	is($err->{error}, 'drive_busy', 'force load during caching -> drive_busy');
 
-	# cd-info radi: drive_busy 'lookup'; load odbijen
+	# cd-info runs: drive_busy 'lookup'; load refused
 	$w = world();
 	$st = $w->{state};
 	$st->on_load(offline => 1);
 	$w->{cdinfo} = 1;
-	is($st->drive_busy, 'lookup', 'cd-info radi -> drive_busy lookup');
+	is($st->drive_busy, 'lookup', 'cd-info runs -> drive_busy lookup');
 	$reads = $w->{reads};
 	($ok, $err) = $st->on_load(force => 1);
-	is($err->{error}, 'drive_busy', 'load dok radi cd-info -> drive_busy');
-	is($w->{reads}, $reads, 'load dok radi cd-info: nema ioctl-a');
+	is($err->{error}, 'drive_busy', 'load while cd-info runs -> drive_busy');
+	is($w->{reads}, $reads, 'load while cd-info runs: no ioctl');
 	$st->on_drive_status(1, undef);
-	is($st->snapshot->{status}, 'reading', 'polling ne radi dok radi cd-info');
+	is($st->snapshot->{status}, 'reading', 'polling does nothing while cd-info runs');
 
-	# eject dok radi cd-info: ubija cd-info i ide odlozenim putem
+	# eject while cd-info runs: kills cd-info and takes the postponed path
 	$st->eject;
-	is($w->{lookup_kills}, 1, 'eject ubija cd-info');
-	is_deeply($w->{eject_args}, [1], 'eject dok radi cd-info: odlozeno (was_busy)');
+	is($w->{lookup_kills}, 1, 'eject kills cd-info');
+	is_deeply($w->{eject_args}, [1], 'eject while cd-info runs: postponed (was_busy)');
 	is($st->snapshot->{status}, 'empty', 'eject: empty');
 
-	# eject bez posla: odmah
+	# eject without a job: right away
 	$w = loaded();
 	$w->{state}->eject;
-	is_deeply($w->{eject_args}, [0], 'eject bez posla: odmah');
+	is_deeply($w->{eject_args}, [0], 'eject without a job: right away');
 
-	# kraj lookup-a ubija cd-info
+	# the end of the lookup kills cd-info
 	$w = world();
 	$st = $w->{state};
 	$st->on_load(offline => 1);
 	$w->{cdinfo} = 1;
 	$w->{lookup}->last_cb->(mkresult());
-	is($w->{lookup_kills}, 1, 'lookup gotov -> cd-info ubijen');
+	is($w->{lookup_kills}, 1, 'lookup done -> cd-info killed');
 
-	# Play/rip dok cd-info jos zivi: ubija ga i odbija (drajv ne sme da cita dva procesa)
+	# Play/rip while cd-info is still alive: kills it and refuses (the drive must not be read by two processes)
 	($ok, $err) = $st->request_play('aa:bb', 1);
-	is($err->{error}, 'drive_busy', 'Play dok cd-info zivi -> drive_busy');
-	is(scalar @{ $w->{cache}{starts} }, 0, 'kes nije pokrenut dok cd-info zivi');
+	is($err->{error}, 'drive_busy', 'Play while cd-info is alive -> drive_busy');
+	is(scalar @{ $w->{cache}{starts} }, 0, 'cache not started while cd-info is alive');
 	($ok, $err) = $st->request_rip;
-	is($err->{error}, 'drive_busy', 'rip dok cd-info zivi -> drive_busy');
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'rip nije dodat dok cd-info zivi');
-	ok($w->{lookup_kills} >= 2, 'zahtev ubija cd-info');
+	is($err->{error}, 'drive_busy', 'rip while cd-info is alive -> drive_busy');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'rip not added while cd-info is alive');
+	ok($w->{lookup_kills} >= 2, 'the request kills cd-info');
 	$w->{cdinfo} = 0;
 	($ok, $err) = $st->request_play('aa:bb', 1);
-	ok($ok, 'Play posle cd-info radi');
+	ok($ok, 'Play after cd-info works');
 
-	# autoRip ceka da cd-info zavrsi
+	# autoRip waits for cd-info to finish
 	$w = world(prefs => { onInsert => 'rip' });
 	$st = $w->{state};
 	$st->on_load;
 	$w->{cdinfo} = 1;
 	$w->{lookup}->last_cb->(mkresult());
-	is(scalar @{ $w->{ripper}{enq} }, 0, 'autoRip ceka cd-info');
+	is(scalar @{ $w->{ripper}{enq} }, 0, 'autoRip waits for cd-info');
 	$w->{cdinfo} = 0;
 	$st->on_lookup_idle;
-	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip posle cd-info');
+	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip after cd-info');
 	$st->on_lookup_idle;
-	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip samo jednom');
+	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip only once');
 
-	# shutdown ubija cd-info
+	# shutdown kills cd-info
 	$w = world();
 	$w->{cdinfo} = 1;
 	$w->{state}->shutdown;
-	is($w->{lookup_kills}, 1, 'shutdown ubija cd-info');
+	is($w->{lookup_kills}, 1, 'shutdown kills cd-info');
 }
 
 # ---------- eject_event ----------
 {
-	# bez posla: proverava drajv
+	# without a job: checks the drive
 	my $w = loaded();
 	my $st = $w->{state};
 	$w->{drive} = [ 4, undef ];
 	my ($ok, $err, $info) = $st->on_eject_event;
-	is($st->snapshot->{status}, 'ready', 'eject_event, disk i dalje unutra -> ignorisan');
+	is($st->snapshot->{status}, 'ready', 'eject_event, the disc still inside -> ignored');
 	$w->{drive} = [ 2, undef ];
 	$st->on_eject_event;
-	is($st->snapshot->{status}, 'empty', 'eject_event, nema diska -> empty');
+	is($st->snapshot->{status}, 'empty', 'eject_event, no disc -> empty');
 
-	# tokom kesiranja: status se proverava odmah
+	# during caching: the status is checked right away
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	$w->{drive} = [ 3, undef ];
 	$st->on_eject_event;
-	is($st->snapshot->{status}, 'ready', 'eject_event tokom kesiranja, not ready: ostaje');
+	is($st->snapshot->{status}, 'ready', 'eject_event during caching, not ready: stays');
 	$w->{drive} = [ 4, undef ];
 	$st->on_eject_event;
-	is($st->snapshot->{status}, 'ready', 'eject_event tokom kesiranja, isti disk: ostaje');
+	is($st->snapshot->{status}, 'ready', 'eject_event during caching, same disc: stays');
 	$w->{drive} = [ 1, undef ];
 	$st->on_eject_event;
-	is($st->snapshot->{status}, 'empty', 'eject_event tokom kesiranja, nema diska: empty');
+	is($st->snapshot->{status}, 'empty', 'eject_event during caching, no disc: empty');
 
-	# tokom ripa: bez ioctl-a, provera odlozena
+	# during a rip: no ioctl, the check is postponed
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_rip;
 	my $calls = $w->{drive_calls};
 	$st->on_eject_event;
-	is($w->{drive_calls}, $calls, 'eject_event tokom ripa: nema ioctl-a');
-	is($st->snapshot->{status}, 'ready', 'eject_event tokom ripa: odlozeno');
+	is($w->{drive_calls}, $calls, 'eject_event during a rip: no ioctl');
+	is($st->snapshot->{status}, 'ready', 'eject_event during a rip: postponed');
 	$w->{ripper}{current} = undef;
 	$st->on_drive_status(1, undef);
-	is($st->snapshot->{status}, 'empty', 'odlozena provera: disk izvadjen -> empty');
+	is($st->snapshot->{status}, 'empty', 'postponed check: disc removed -> empty');
 
-	# odlozena provera, a u drajvu je (drugi) disk: ponovo se cita
+	# postponed check, and there is a (different) disc in the drive: it is read again
 	$w = loaded();
 	$st = $w->{state};
 	$st->on_drive_status(4, undef);
@@ -995,114 +995,114 @@ sub loaded {
 	$w->{ripper}{current} = undef;
 	$w->{toc} = $TOC2;
 	$st->on_drive_status(4, undef);
-	isnt($st->snapshot->{discid}, $ID, 'odlozena provera: novi disk se cita');
+	isnt($st->snapshot->{discid}, $ID, 'postponed check: the new disc is read');
 
-	# rip sa eject_after: cyanrip -Q otvara fioku -> eject_event ne prekida zavrsen rip
+	# rip with eject_after: cyanrip -Q opens the tray -> eject_event does not stop a finished rip
 	$w = loaded();
 	$st = $w->{state};
 	$st->on_drive_status(4, undef);
 	$st->request_rip(eject => 1);
 	$st->on_eject_event;
-	is_deeply($w->{ripper}{aborts}, [], 'eject_event tokom ripa sa eject_after: rip se ne prekida');
-	is($st->snapshot->{status}, 'ready', 'eject_event tokom ripa sa eject_after: stanje ostaje');
-	$w->{ripper}{current} = undef;    # rip zavrsen
+	is_deeply($w->{ripper}{aborts}, [], 'eject_event during a rip with eject_after: the rip is not stopped');
+	is($st->snapshot->{status}, 'ready', 'eject_event during a rip with eject_after: the state stays');
+	$w->{ripper}{current} = undef;    # rip finished
 	$st->on_drive_status(2, undef);
-	is($st->snapshot->{status}, 'empty', 'posle ripa: fioka otvorena -> empty');
+	is($st->snapshot->{status}, 'empty', 'after the rip: tray open -> empty');
 
-	# rip bez eject_after: provera odlozena, rip se ne prekida dogadjajem
+	# rip without eject_after: the check is postponed, the event does not stop the rip
 	$w = loaded();
 	$st = $w->{state};
 	$st->request_rip(eject => 0);
 	$calls = $w->{drive_calls};
 	$st->on_eject_event;
-	is_deeply($w->{ripper}{aborts}, [], 'eject_event tokom ripa: bez prekida (cyanrip sam pada ako je disk izvadjen)');
-	is($w->{drive_calls}, $calls, 'eject_event tokom ripa: nema ioctl-a');
+	is_deeply($w->{ripper}{aborts}, [], 'eject_event during a rip: no stop (cyanrip fails by itself if the disc is removed)');
+	is($w->{drive_calls}, $calls, 'eject_event during a rip: no ioctl');
 }
 
-# ---------- sitnice ----------
+# ---------- small things ----------
 {
-	# posle on_eject novi DISC_OK cita disk
+	# after on_eject a new DISC_OK reads the disc
 	my $w = loaded();
 	my $st = $w->{state};
 	$st->on_drive_status(4, undef);
 	$st->on_eject;
 	my $r0 = $w->{reads};
 	$st->on_drive_status(4, undef);
-	is($w->{reads}, $r0 + 1, 'posle eject-a DISC_OK ponovo cita disk');
-	is($st->snapshot->{discid}, $ID, 'posle eject-a disk ponovo ucitan');
+	is($w->{reads}, $r0 + 1, 'after an eject DISC_OK reads the disc again');
+	is($st->snapshot->{discid}, $ID, 'after an eject the disc is loaded again');
 
-	# edit: n mora biti broj (bez upozorenja)
+	# edit: n must be a number (no warning)
 	$w = loaded();
 	my @warn;
 	local $SIG{__WARN__} = sub { push @warn, @_ };
-	my ($ok) = $w->{state}->edit({ tracks => [ { n => 'abc', title => 'X' }, { n => '2', title => 'Dva' } ] });
-	ok($ok, 'edit sa losim n');
-	is($w->{state}->snapshot->{metadata}{tracks}[1]{title}, 'Dva', 'edit: ispravan n primenjen');
-	is_deeply(\@warn, [], 'edit: bez upozorenja za n koji nije broj');
+	my ($ok) = $w->{state}->edit({ tracks => [ { n => 'abc', title => 'X' }, { n => '2', title => 'Two' } ] });
+	ok($ok, 'edit with a bad n');
+	is($w->{state}->snapshot->{metadata}{tracks}[1]{title}, 'Two', 'edit: a valid n applied');
+	is_deeply(\@warn, [], 'edit: no warning for an n that is not a number');
 
 	# rip folder sa ..
 	$w = loaded();
 	my ($ok2, $err) = $w->{state}->request_rip(dir => '/mnt/../etc');
-	is($err->{error}, 'bad_args', 'rip: folder sa .. odbijen');
+	is($err->{error}, 'bad_args', 'rip: a folder with .. refused');
 	($ok2, $err) = $w->{state}->request_rip(dir => '/mnt/x/..');
-	is($err->{error}, 'bad_args', 'rip: folder koji se zavrsava sa .. odbijen');
+	is($err->{error}, 'bad_args', 'rip: a folder ending with .. refused');
 }
 
-# ---------- fix round 2: eject_pending, procesi na drajvu, recheck bez polling-a ----------
+# ---------- fix round 2: eject_pending, processes on the drive, recheck without polling ----------
 {
-	# Eject tokom ripa: dok odlozeni CDROMEJECT ne zavrsi, polling/load/autoRip ne vracaju disk
+	# Eject during a rip: until the postponed CDROMEJECT finishes, polling/load/autoRip do not bring the disc back
 	my $w = loaded(prefs => { onInsert => 'rip' });
 	my $st = $w->{state};
 	$st->on_drive_status(4, undef);
-	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip pokrenuo rip');
+	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip started a rip');
 	$st->eject;
-	is_deeply($w->{eject_args}, [1], 'eject tokom ripa: odlozen');
-	is(ref $w->{eject_done}, 'CODE', 'eject dobija callback za kraj');
-	$w->{ripper}{current} = undef;    # cyanrip umro, drajv "slobodan" pre CDROMEJECT-a
+	is_deeply($w->{eject_args}, [1], 'eject during a rip: postponed');
+	is(ref $w->{eject_done}, 'CODE', 'eject gets a callback for the end');
+	$w->{ripper}{current} = undef;    # cyanrip died, the drive is "free" before CDROMEJECT
 	my $reads = $w->{reads};
 	$st->on_drive_status(4, undef);
-	is($w->{reads}, $reads, 'eject_pending: polling ne cita disk');
-	is($st->snapshot->{status}, 'empty', 'eject_pending: ostaje empty');
+	is($w->{reads}, $reads, 'eject_pending: polling does not read the disc');
+	is($st->snapshot->{status}, 'empty', 'eject_pending: stays empty');
 	my ($ok, $err) = $st->on_load(force => 1);
-	is($err->{error}, 'eject_pending', 'eject_pending: load odbijen');
-	is($w->{reads}, $reads, 'eject_pending: load bez ioctl-a');
-	is(scalar @{ $w->{ripper}{enq} }, 1, 'eject_pending: otkazan rip se ne pokrece ponovo');
+	is($err->{error}, 'eject_pending', 'eject_pending: load refused');
+	is($w->{reads}, $reads, 'eject_pending: load without ioctl');
+	is(scalar @{ $w->{ripper}{enq} }, 1, 'eject_pending: a cancelled rip does not start again');
 	$w->{eject_done}->();
-	$st->on_drive_status(2, undef);    # fioka otvorena
-	is($st->snapshot->{status}, 'empty', 'posle eject-a: empty');
-	$st->on_drive_status(4, undef);    # novi disk
-	is($w->{reads}, $reads + 1, 'posle zavrsenog eject-a disk se ponovo cita');
+	$st->on_drive_status(2, undef);    # tray open
+	is($st->snapshot->{status}, 'empty', 'after the eject: empty');
+	$st->on_drive_status(4, undef);    # new disc
+	is($w->{reads}, $reads + 1, 'after a finished eject the disc is read again');
 
-	# eject bez posla: callback takodje gasi eject_pending
+	# eject without a job: the callback also clears eject_pending
 	$w = loaded();
 	$w->{state}->eject;
-	is_deeply($w->{eject_args}, [0], 'eject bez posla: odmah');
+	is_deeply($w->{eject_args}, [0], 'eject without a job: right away');
 	$w->{eject_done}->();
 	($ok, $err) = $w->{state}->on_load;
-	ok($ok, 'posle eject callback-a load radi');
+	ok($ok, 'after the eject callback load works');
 }
 
 {
-	# proces na drajvu jos umire (npr. ubijen cd-paranoia): drajv zauzet, nema ioctl-a
+	# a process on the drive is still dying (for example a killed cd-paranoia): drive busy, no ioctl
 	my $w = loaded();
 	my $st = $w->{state};
 	$w->{procs} = 1;
-	is($st->drive_busy, 'process', 'ziv proces na drajvu -> drive_busy process');
+	is($st->drive_busy, 'process', 'a live process on the drive -> drive_busy process');
 	my $calls = $w->{drive_calls};
 	$st->on_eject_event;
-	is($w->{drive_calls}, $calls, 'eject_event dok proces umire: nema ioctl-a');
+	is($w->{drive_calls}, $calls, 'eject_event while the process dies: no ioctl');
 	my $reads = $w->{reads};
 	my ($ok, $err) = $st->on_load(force => 1);
-	is($err->{error}, 'drive_busy', 'load dok proces umire -> drive_busy');
-	is($w->{reads}, $reads, 'load dok proces umire: nema ioctl-a');
+	is($err->{error}, 'drive_busy', 'load while the process dies -> drive_busy');
+	is($w->{reads}, $reads, 'load while the process dies: no ioctl');
 	$w->{procs} = 0;
 	$w->{drive} = [ 2, undef ];
 	$st->on_jobs_changed;
-	is($st->snapshot->{status}, 'empty', 'odlozena provera posle smrti procesa');
+	is($st->snapshot->{status}, 'empty', 'postponed check after the process died');
 }
 
 {
-	# odlozena provera radi i bez polling-a: okida je kraj posla (on_jobs_changed)
+	# the postponed check works without polling too: the end of a job triggers it (on_jobs_changed)
 	my $w = loaded(prefs => { polling => 0 });
 	my $st = $w->{state};
 	$st->request_rip;
@@ -1110,256 +1110,256 @@ sub loaded {
 	my $calls = $w->{drive_calls};
 	$w->{drive} = [ 2, undef ];
 	$st->on_jobs_changed;
-	is($w->{drive_calls}, $calls, 'on_jobs_changed dok rip radi: nista');
-	is($st->snapshot->{status}, 'ready', 'rip jos radi: stanje ostaje');
+	is($w->{drive_calls}, $calls, 'on_jobs_changed while a rip runs: nothing');
+	is($st->snapshot->{status}, 'ready', 'the rip still runs: the state stays');
 	$w->{ripper}{current} = undef;
 	$st->on_jobs_changed;
-	is($w->{drive_calls}, $calls + 1, 'kraj posla: jedna provera drajva');
-	is($st->snapshot->{status}, 'empty', 'kraj posla: disk izvadjen -> empty');
+	is($w->{drive_calls}, $calls + 1, 'end of the job: one drive check');
+	is($st->snapshot->{status}, 'empty', 'end of the job: disc removed -> empty');
 	$st->on_jobs_changed;
-	is($w->{drive_calls}, $calls + 1, 'provera samo jednom');
+	is($w->{drive_calls}, $calls + 1, 'the check only once');
 
-	# bez odlozene provere on_jobs_changed ne dira drajv
+	# without a postponed check on_jobs_changed does not touch the drive
 	$w = loaded();
 	$calls = $w->{drive_calls};
 	$w->{state}->on_jobs_changed;
-	is($w->{drive_calls}, $calls, 'bez odlozene provere: nema ioctl-a');
+	is($w->{drive_calls}, $calls, 'without a postponed check: no ioctl');
 }
 
-# ---------- M5: Play dok proces na drajvu jos umire ----------
+# ---------- M5: Play while a process on the drive is still dying ----------
 {
 	my $w = loaded();
 	$w->{procs} = 1;
 	is($w->{state}->drive_busy, 'process', 'drive_busy process');
 	my ($ok, $err) = $w->{state}->request_play('aa:bb', 1);
-	ok(!$ok, 'Play dok proces umire odbijen');
-	is($err->{error}, 'drive_busy', 'Play dok proces umire: drive_busy');
-	is($err->{busy}, 'process', 'Play dok proces umire: busy process');
-	is(scalar @{ $w->{cache}{starts} }, 0, 'kes nije pokrenut dok proces umire');
-	is(scalar @{ $w->{plays} }, 0, 'plejer nije dirnut');
+	ok(!$ok, 'Play while the process dies refused');
+	is($err->{error}, 'drive_busy', 'Play while the process dies: drive_busy');
+	is($err->{busy}, 'process', 'Play while the process dies: busy process');
+	is(scalar @{ $w->{cache}{starts} }, 0, 'cache not started while the process dies');
+	is(scalar @{ $w->{plays} }, 0, 'player not touched');
 	$w->{procs} = 0;
 	($ok, $err) = $w->{state}->request_play('aa:bb', 1);
-	ok($ok, 'Play posle procesa radi');
+	ok($ok, 'Play after the process works');
 }
 
-# ---------- request_cache: audiocd:// pesma pustena bez audiocd play (lista posle restarta, Add, ...) ----------
+# ---------- request_cache: an audiocd:// track played without audiocd play (list after a restart, Add, ...) ----------
 {
 	my $w = loaded();
 	my $st = $w->{state};
 	my ($ok, $err) = $st->request_cache($ID, 4);
-	ok($ok, 'request_cache: disk u drajvu') or diag explain $err;
-	is(scalar @{ $w->{cache}{starts} }, 1, 'request_cache pokrece kes');
-	is($w->{cache}{starts}[0]{n}, 4, 'request_cache: od trazene pesme');
-	is(scalar @{ $w->{plays} }, 0, 'request_cache ne dira listu plejera');
+	ok($ok, 'request_cache: disc in the drive') or diag explain $err;
+	is(scalar @{ $w->{cache}{starts} }, 1, 'request_cache starts the cache');
+	is($w->{cache}{starts}[0]{n}, 4, 'request_cache: from the requested track');
+	is(scalar @{ $w->{plays} }, 0, 'request_cache does not touch the player playlist');
 
-	# kes kompletan: nista novo
+	# cache complete: nothing new
 	$w->{cache}->complete_all(9);
 	($ok, $err) = $st->request_cache($ID, 2);
-	ok($ok, 'request_cache: kes kompletan -> ok');
-	is(scalar @{ $w->{cache}{starts} }, 1, 'kompletan kes se ne pokrece ponovo');
+	ok($ok, 'request_cache: cache complete -> ok');
+	is(scalar @{ $w->{cache}{starts} }, 1, 'a complete cache does not start again');
 
-	# drugi disk u drajvu: brzo odbijanje
+	# another disc in the drive: a quick refusal
 	($ok, $err) = $st->request_cache('xBFBpdDGyUnu4ofAwN5ZrxozKwM-', 1);
-	is($err->{error}, 'wrong_disc', 'drugi disk -> wrong_disc');
+	is($err->{error}, 'wrong_disc', 'another disc -> wrong_disc');
 	($ok, $err) = $st->request_cache($ID, 42);
-	is($err->{error}, 'bad_track', 'nepostojeca pesma -> bad_track');
+	is($err->{error}, 'bad_track', 'missing track -> bad_track');
 }
 {
-	# isto pravilo za zauzet drajv kao request_play
+	# the same rule for a busy drive as request_play
 	my $w = loaded();
 	my $st = $w->{state};
 	$st->request_rip(profile => 'fast');
 	my ($ok, $err) = $st->request_cache($ID, 1);
-	is($err->{error}, 'drive_busy', 'request_cache tokom ripa -> drive_busy');
-	is($err->{busy}, 'rip', 'request_cache tokom ripa: busy rip');
-	is(scalar @{ $w->{cache}{starts} }, 0, 'kes nije pokrenut tokom ripa');
+	is($err->{error}, 'drive_busy', 'request_cache during a rip -> drive_busy');
+	is($err->{busy}, 'rip', 'request_cache during a rip: busy rip');
+	is(scalar @{ $w->{cache}{starts} }, 0, 'cache not started during a rip');
 
 	$w = loaded();
 	$w->{cdinfo} = 1;
 	($ok, $err) = $w->{state}->request_cache($ID, 1);
-	is($err->{error}, 'drive_busy', 'request_cache dok cd-info zivi -> drive_busy');
+	is($err->{error}, 'drive_busy', 'request_cache while cd-info is alive -> drive_busy');
 	is($err->{busy}, 'lookup', 'request_cache: busy lookup');
-	ok($w->{lookup_kills} >= 1, 'request_cache ubija cd-info');
+	ok($w->{lookup_kills} >= 1, 'request_cache kills cd-info');
 
 	$w = loaded();
 	$w->{procs} = 1;
 	($ok, $err) = $w->{state}->request_cache($ID, 1);
-	is($err->{busy}, 'process', 'request_cache dok proces umire: busy process');
+	is($err->{busy}, 'process', 'request_cache while the process dies: busy process');
 
 	$w = loaded(missing => ['flac']);
 	($ok, $err) = $w->{state}->request_cache($ID, 1);
-	is($err->{error}, 'missing_tools', 'request_cache bez flac-a');
+	is($err->{error}, 'missing_tools', 'request_cache without flac');
 
-	# disk se jos cita (lookup u toku): not_ready (ProtocolHandler ponavlja)
+	# the disc is still being read (lookup in progress): not_ready (the ProtocolHandler retries)
 	$w = world();
 	$w->{state}->on_load;
 	($ok, $err) = $w->{state}->request_cache($ID, 1);
-	is($err->{error}, 'not_ready', 'disk se cita -> not_ready');
+	is($err->{error}, 'not_ready', 'disc being read -> not_ready');
 
-	# prazan drajv
+	# empty drive
 	$w = world();
 	($ok, $err) = $w->{state}->request_cache($ID, 1);
-	is($err->{error}, 'wrong_disc', 'prazan drajv -> wrong_disc');
+	is($err->{error}, 'wrong_disc', 'empty drive -> wrong_disc');
 }
 
-# ---------- kes bez mesta: jasna greska (cache_no_space) ----------
+# ---------- cache without space: a clear error (cache_no_space) ----------
 {
 	my $w = loaded();
 	$w->{cache}{fail} = { error => 'cache_no_space', needed => 123 };
 	my ($ok, $err) = $w->{state}->request_play('aa:bb', 1);
-	ok(!$ok, 'Play bez mesta za kes odbijen');
+	ok(!$ok, 'Play without space for the cache refused');
 	is($err->{error}, 'cache_no_space', 'Play: cache_no_space');
-	is($err->{needed}, 123, 'Play: potrebno');
-	is(scalar @{ $w->{plays} }, 0, 'plejer nije dirnut');
+	is($err->{needed}, 123, 'Play: needed');
+	is(scalar @{ $w->{plays} }, 0, 'player not touched');
 	($ok, $err) = $w->{state}->request_cache($ID, 1);
 	is($err->{error}, 'cache_no_space', 'request_cache: cache_no_space');
 }
 
-# ---------- 1.0.1: drajv u zasebnom procesu, TOC i status stizu asinhrono ----------
+# ---------- 1.0.1: the drive in a separate process, TOC and status arrive asynchronously ----------
 {
-	# load odmah odgovara (started), stanje 'reading'; rezultat stize kasnije
+	# load answers right away (started), state 'reading'; the result arrives later
 	my $w = world();
 	$w->{async} = 1;
 	my $st = $w->{state};
 	my ($ok, $err, $what) = $st->on_load;
 	ok($ok, 'async load: ok');
 	is($what, 'started', 'async load: started');
-	is($st->snapshot->{status}, 'reading', 'async load: odmah reading');
-	is(scalar @{ $w->{toc_cbs} }, 1, 'async load: jedan TOC zahtev');
-	is(scalar @{ $w->{lookup}{calls} }, 0, 'async load: lookup tek posle TOC-a');
+	is($st->snapshot->{status}, 'reading', 'async load: reading right away');
+	is(scalar @{ $w->{toc_cbs} }, 1, 'async load: one TOC request');
+	is(scalar @{ $w->{lookup}{calls} }, 0, 'async load: lookup only after the TOC');
 	$w->{toc_cbs}[0]->($TOC, undef);
-	is($st->snapshot->{discid}, $ID, 'TOC stigao: discid');
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'TOC stigao: lookup');
+	is($st->snapshot->{discid}, $ID, 'TOC arrived: discid');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'TOC arrived: lookup');
 
-	# zakasneli TOC zamenjenog zahteva se ignorise
+	# a late TOC of a replaced request is ignored
 	$w = world();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_load;
 	$st->on_load(force => 1);
-	is(scalar @{ $w->{toc_cbs} }, 2, 'dva TOC zahteva');
+	is(scalar @{ $w->{toc_cbs} }, 2, 'two TOC requests');
 	$w->{toc_cbs}[1]->($TOC2, undef);
 	my $id2 = $st->snapshot->{discid};
-	ok(defined $id2 && $id2 ne $ID, 'noviji zahtev primenjen');
+	ok(defined $id2 && $id2 ne $ID, 'the newer request applied');
 	$w->{toc_cbs}[0]->($TOC, undef);
-	is($st->snapshot->{discid}, $id2, 'zakasneli TOC starog zahteva ignorisan');
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'zakasneli TOC: nema drugog lookup-a');
+	is($st->snapshot->{discid}, $id2, 'a late TOC of the old request ignored');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'late TOC: no second lookup');
 	$w->{toc_cbs}[1]->($TOC, undef);
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'ponovljen odgovor istog zahteva ignorisan');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'a repeated answer of the same request ignored');
 
-	# izbacivanje dok TOC putuje: rezultat se ignorise
+	# eject while the TOC is on its way: the result is ignored
 	$w = world();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_load;
 	$st->on_eject;
-	is($st->snapshot->{status}, 'empty', 'eject dok se cita TOC: empty');
+	is($st->snapshot->{status}, 'empty', 'eject while the TOC is read: empty');
 	$w->{toc_cbs}[0]->($TOC, undef);
-	is($st->snapshot->{status}, 'empty', 'TOC posle eject-a ignorisan');
-	ok(!defined $st->snapshot->{discid}, 'TOC posle eject-a: nema discid');
+	is($st->snapshot->{status}, 'empty', 'TOC after an eject ignored');
+	ok(!defined $st->snapshot->{discid}, 'TOC after an eject: no discid');
 
-	# polling: fioka otvorena dok TOC putuje -> empty, TOC se ignorise
+	# polling: tray open while the TOC is on its way -> empty, the TOC is ignored
 	$w = world();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_drive_status(4, undef);
-	is($st->snapshot->{status}, 'reading', 'DISC_OK: citanje');
+	is($st->snapshot->{status}, 'reading', 'DISC_OK: reading');
 	$st->on_drive_status(2, undef);
-	is($st->snapshot->{status}, 'empty', 'fioka otvorena dok se cita: empty');
+	is($st->snapshot->{status}, 'empty', 'tray open while reading: empty');
 	$w->{toc_cbs}[0]->($TOC, undef);
-	is($st->snapshot->{status}, 'empty', 'zakasneli TOC posle otvorene fioke ignorisan');
+	is($st->snapshot->{status}, 'empty', 'a late TOC after the tray opened ignored');
 
-	# zauzet drajv: nema TOC zahteva
+	# busy drive: no TOC request
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	($ok, $err) = $st->on_load(force => 1);
-	is($err->{error}, 'drive_busy', 'busy: load odbijen');
-	ok(!$w->{toc_cbs}, 'busy: TOC zahtev se ne salje');
+	is($err->{error}, 'drive_busy', 'busy: load refused');
+	ok(!$w->{toc_cbs}, 'busy: no TOC request is sent');
 
-	# offline load: lookup dobija offline kad TOC stigne
+	# offline load: the lookup gets offline when the TOC arrives
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	($ok, $err, $what) = $st->on_load(offline => 1);
 	is($what, 'started', 'offline: started');
-	is($st->snapshot->{status}, 'reading', 'offline: odmah reading');
-	ok(!$st->_ready, 'offline: disk nije spreman dok se cita');
+	is($st->snapshot->{status}, 'reading', 'offline: reading right away');
+	ok(!$st->_ready, 'offline: the disc is not ready while it is read');
 	$w->{toc_cbs}[0]->($TOC, undef);
-	is(scalar @{ $w->{lookup}{calls} }, 2, 'offline: novi lookup');
+	is(scalar @{ $w->{lookup}{calls} }, 2, 'offline: new lookup');
 	ok($w->{lookup}{calls}[-1]{opt}{offline}, 'offline: lookup offline');
 
-	# force load istog diska: novi lookup
+	# force load of the same disc: a new lookup
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_load(force => 1);
-	is($st->snapshot->{status}, 'reading', 'force: odmah reading');
+	is($st->snapshot->{status}, 'reading', 'force: reading right away');
 	$w->{toc_cbs}[0]->($TOC, undef);
-	is(scalar @{ $w->{lookup}{calls} }, 2, 'force: novi lookup');
-	is($st->snapshot->{discid}, $ID, 'force: isti disk');
+	is(scalar @{ $w->{lookup}{calls} }, 2, 'force: new lookup');
+	is($st->snapshot->{discid}, $ID, 'force: same disc');
 
-	# load bez force-a na spremnom disku: stanje ostaje ready dok TOC putuje, isti disk -> nista
+	# load without force on a ready disc: the state stays ready while the TOC is on its way, same disc -> nothing
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_load;
-	is($st->snapshot->{status}, 'ready', 'load bez force-a: ready dok se cita TOC');
+	is($st->snapshot->{status}, 'ready', 'load without force: ready while the TOC is read');
 	$w->{toc_cbs}[0]->($TOC, undef);
-	is($st->snapshot->{status}, 'ready', 'isti disk: ready');
-	is(scalar @{ $w->{lookup}{calls} }, 1, 'isti disk: nema novog lookup-a');
+	is($st->snapshot->{status}, 'ready', 'same disc: ready');
+	is(scalar @{ $w->{lookup}{calls} }, 1, 'same disc: no new lookup');
 
-	# pomocnik ne radi: greska 'helper', drajv nije "prazan"
+	# the helper does not work: error 'helper', the drive is not "empty"
 	$w = world(toc_err => 'helper');
 	$w->{state}->on_load;
-	is($w->{state}->snapshot->{status}, 'error', 'helper greska -> error');
-	is($w->{state}->snapshot->{errors}[0]{code}, 'helper', 'helper greska: kod');
-	# izuzetak u request_toc: io greska, bez visenja u 'reading'
+	is($w->{state}->snapshot->{status}, 'error', 'helper error -> error');
+	is($w->{state}->snapshot->{errors}[0]{code}, 'helper', 'helper error: code');
+	# an exception in request_toc: io error, no hanging in 'reading'
 	$w = world();
-	$w->{state}{d}{request_toc} = sub { die "puklo\n" };
+	$w->{state}{d}{request_toc} = sub { die "broke\n" };
 	$w->{state}->on_load;
-	is($w->{state}->snapshot->{status}, 'error', 'request_toc puca: error');
+	is($w->{state}->snapshot->{status}, 'error', 'request_toc dies: error');
 }
 
 {
-	# status bez informacije (pomocnik pao, rok) ne znaci da je disk izvadjen
+	# a status without information (the helper died, timeout) does not mean the disc was removed
 	my $w = loaded();
 	my $st = $w->{state};
 	$st->on_drive_status(4, undef);
 	$st->on_drive_status(undef, 'helper');
-	is($st->snapshot->{status}, 'ready', 'helper greska u statusu: disk ostaje');
+	is($st->snapshot->{status}, 'ready', 'helper error in the status: the disc stays');
 	$st->on_drive_status(undef, 'drive_timeout');
-	is($st->snapshot->{status}, 'ready', 'drive_timeout u statusu: disk ostaje');
+	is($st->snapshot->{status}, 'ready', 'drive_timeout in the status: the disc stays');
 
-	# eject_event asinhrono: odgovor 'checking', provera stize kasnije
+	# eject_event asynchronously: answer 'checking', the check arrives later
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	my ($ok, $err, $what) = $st->on_eject_event;
-	is($what, 'checking', 'eject_event: provera u toku');
-	is($st->snapshot->{status}, 'ready', 'eject_event: stanje ostaje dok provera traje');
+	is($what, 'checking', 'eject_event: check in progress');
+	is($st->snapshot->{status}, 'ready', 'eject_event: the state stays while the check runs');
 	$w->{status_cbs}[0]->(4, undef);
-	is($st->snapshot->{status}, 'ready', 'eject_event: disk unutra -> ignorisan');
+	is($st->snapshot->{status}, 'ready', 'eject_event: disc inside -> ignored');
 	$st->on_eject_event;
 	$w->{status_cbs}[1]->(2, undef);
-	is($st->snapshot->{status}, 'empty', 'eject_event: nema diska -> empty');
+	is($st->snapshot->{status}, 'empty', 'eject_event: no disc -> empty');
 
-	# eject_event: posao poceo dok provera putuje -> provera se odlaze (recheck)
+	# eject_event: a job started while the check is on its way -> the check is postponed (recheck)
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_eject_event;
 	$st->request_rip;
 	$w->{status_cbs}[0]->(2, undef);
-	is($st->snapshot->{status}, 'ready', 'provera stigla tokom ripa: bez izbacivanja');
+	is($st->snapshot->{status}, 'ready', 'check arrived during a rip: no eject');
 	$w->{ripper}{current} = undef;
 	$st->on_jobs_changed;
-	is(scalar @{ $w->{status_cbs} }, 2, 'kraj posla: nova provera');
+	is(scalar @{ $w->{status_cbs} }, 2, 'end of the job: a new check');
 	$w->{status_cbs}[1]->(2, undef);
-	is($st->snapshot->{status}, 'empty', 'odlozena provera: empty');
+	is($st->snapshot->{status}, 'empty', 'postponed check: empty');
 
-	# on_jobs_changed: najvise jedna provera u letu
+	# on_jobs_changed: at most one check in flight
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
@@ -1368,174 +1368,174 @@ sub loaded {
 	$w->{ripper}{current} = undef;
 	$st->on_jobs_changed;
 	$st->on_jobs_changed;
-	is(scalar @{ $w->{status_cbs} || [] }, 1, 'recheck: jedna provera u letu');
+	is(scalar @{ $w->{status_cbs} || [] }, 1, 'recheck: one check in flight');
 	$w->{status_cbs}[0]->(undef, 'helper');
-	is($st->snapshot->{status}, 'ready', 'recheck bez informacije: disk ostaje');
+	is($st->snapshot->{status}, 'ready', 'recheck without information: the disc stays');
 	$st->on_jobs_changed;
-	is(scalar @{ $w->{status_cbs} }, 2, 'recheck ostaje posle helper greske: nova provera');
+	is(scalar @{ $w->{status_cbs} }, 2, 'recheck stays after a helper error: a new check');
 
-	# eject_pending je vidljiv Plugin-u (pomocnik se pauzira dok traje izbacivanje)
+	# eject_pending is visible to the Plugin (the helper is paused while the eject runs)
 	$w = loaded();
 	ok(!$w->{state}->eject_pending, 'eject_pending 0');
 	$w->{state}->eject;
-	ok($w->{state}->eject_pending, 'eject_pending 1 posle eject-a');
+	ok($w->{state}->eject_pending, 'eject_pending 1 after an eject');
 	$w->{eject_done}->();
-	ok(!$w->{state}->eject_pending, 'eject_pending 0 posle izbacivanja');
+	ok(!$w->{state}->eject_pending, 'eject_pending 0 after the eject');
 }
 
 {
-	# review 1: TOC greska helper/drive_timeout -> sledeci DISC_OK (pomocnik restartovan) ponovo cita
+	# review 1: TOC error helper/drive_timeout -> the next DISC_OK (helper restarted) reads again
 	my $w = world();
 	$w->{async} = 1;
 	my $st = $w->{state};
 	$st->on_drive_status(4, undef);
-	is($w->{reads}, 1, 'autoLoad: TOC zahtev');
+	is($w->{reads}, 1, 'autoLoad: TOC request');
 	$w->{toc_cbs}[0]->(undef, 'helper');
-	is($st->snapshot->{status}, 'error', 'TOC helper greska: error');
-	$st->on_drive_status(4, undef);    # restartovan pomocnik ponovo javlja status
-	is($w->{reads}, 2, 'posle helper greske DISC_OK ponovo trazi TOC');
+	is($st->snapshot->{status}, 'error', 'TOC helper error: error');
+	$st->on_drive_status(4, undef);    # the restarted helper reports the status again
+	is($w->{reads}, 2, 'after a helper error DISC_OK asks for the TOC again');
 	$w->{toc_cbs}[1]->($TOC, undef);
-	is($st->snapshot->{discid}, $ID, 'disk ucitan posle restarta pomocnika');
+	is($st->snapshot->{discid}, $ID, 'disc loaded after the helper restart');
 	$w = world();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_drive_status(4, undef);
 	$w->{toc_cbs}[0]->(undef, 'drive_timeout');
 	$st->on_drive_status(4, undef);
-	is($w->{reads}, 2, 'posle drive_timeout DISC_OK ponovo trazi TOC');
+	is($w->{reads}, 2, 'after drive_timeout DISC_OK asks for the TOC again');
 
-	# spreman disk + load bez force-a koji pukne na helper/drive_timeout: disk ostaje
+	# a ready disc + load without force that fails with helper/drive_timeout: the disc stays
 	for my $e (qw(helper drive_timeout)) {
 		$w = loaded();
 		$w->{async} = 1;
 		$st = $w->{state};
 		$st->on_load;
 		$w->{toc_cbs}[0]->(undef, $e);
-		is($st->snapshot->{status}, 'ready', "ready + load ($e): disk ostaje");
-		is($st->snapshot->{discid}, $ID, "ready + load ($e): discid ostaje");
-		is($w->{cache}{stops}, 0, "ready + load ($e): kes nije zaustavljen");
+		is($st->snapshot->{status}, 'ready', "ready + load ($e): the disc stays");
+		is($st->snapshot->{discid}, $ID, "ready + load ($e): discid stays");
+		is($w->{cache}{stops}, 0, "ready + load ($e): cache not stopped");
 	}
-	# force load sa helper greskom: greska se prikazuje
+	# force load with a helper error: the error is shown
 	$w = loaded();
 	$w->{async} = 1;
 	$w->{state}->on_load(force => 1);
 	$w->{toc_cbs}[0]->(undef, 'helper');
-	is($w->{state}->snapshot->{status}, 'error', 'force load + helper greska: error');
+	is($w->{state}->snapshot->{status}, 'error', 'force load + helper error: error');
 
-	# review 5: sinhrona greska zahteva -> load vraca gresku (CLI ok:0)
+	# review 5: a synchronous request error -> load returns the error (CLI ok:0)
 	$w = world(toc_err => 'helper');
 	my ($ok, $err) = $w->{state}->on_load;
-	ok(!$ok, 'sinhrona helper greska: load nije ok');
-	is($err->{error}, 'helper', 'sinhrona helper greska: kod');
+	ok(!$ok, 'synchronous helper error: load is not ok');
+	is($err->{error}, 'helper', 'synchronous helper error: code');
 	$w = world();
-	$w->{state}{d}{request_toc} = sub { die "puklo\n" };
+	$w->{state}{d}{request_toc} = sub { die "broke\n" };
 	($ok, $err) = $w->{state}->on_load;
-	is($err->{error}, 'io', 'request_toc puca: load vraca io');
+	is($err->{error}, 'io', 'request_toc dies: load returns io');
 	$w = world();
 	($ok, $err, my $what) = $w->{state}->on_load;
-	ok($ok, 'sinhroni uspeh: ok');
+	ok($ok, 'synchronous success: ok');
 
-	# review 6: gasenje -> zakasneli helper odgovori ne prave prolazno 'error' stanje
+	# review 6: shutdown -> late helper answers do not create a transient 'error' state
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_load(force => 1);
 	$st->begin_shutdown;
 	$w->{toc_cbs}[0]->(undef, 'helper');
-	isnt($st->snapshot->{status}, 'error', 'gasenje: helper greska ne menja stanje u error');
+	isnt($st->snapshot->{status}, 'error', 'shutdown: a helper error does not change the state to error');
 	$st->on_drive_status(2, undef);
-	isnt($st->snapshot->{status}, 'empty', 'gasenje: status dogadjaj se ignorise');
+	isnt($st->snapshot->{status}, 'empty', 'shutdown: a status event is ignored');
 	$st->shutdown;
-	is($w->{kills}, 1, 'shutdown posle begin_shutdown i dalje radi');
+	is($w->{kills}, 1, 'shutdown after begin_shutdown still works');
 }
 
 {
-	# nastavak kesa: samo nedostajuce pesme (resume => 1), neuspele se preskacu
+	# cache resume: only missing tracks (resume => 1), failed ones are skipped
 	my $w = loaded();
 	my $st = $w->{state};
 	$st->request_play('aa:bb', 1);
 	$w->{cache}{done} = { 1 => 1, 3 => 1 };
 	$st->eject;
 	$w->{eject_done}->();
-	ok($w->{cache}{forgets} >= 1, 'izbacivanje: Cache::forget_failed (greske zbog izvadjenog diska)');
-	$w->{cache}{failed} = { 2 => 1 };    # npr. los sektor posle ponovnog ubacivanja
+	ok($w->{cache}{forgets} >= 1, 'eject: Cache::forget_failed (errors caused by the removed disc)');
+	$w->{cache}{failed} = { 2 => 1 };    # for example a bad sector after inserting again
 	my $s0 = @{ $w->{cache}{starts} };
 	$st->on_drive_status(4, undef);
 	$w->{lookup}->last_cb->(mkresult());
-	is(scalar @{ $w->{cache}{starts} }, $s0 + 1, 'nastavak pokrenut');
-	is($w->{cache}{starts}[-1]{n}, 4, 'nastavak: prva pesma koja nije gotova ni neuspela');
-	ok($w->{cache}{starts}[-1]{opt}{resume}, 'nastavak: resume => 1');
-	# eksplicitan Play: bez resume (Cache ponavlja neuspele)
+	is(scalar @{ $w->{cache}{starts} }, $s0 + 1, 'resume started');
+	is($w->{cache}{starts}[-1]{n}, 4, 'resume: the first track that is neither done nor failed');
+	ok($w->{cache}{starts}[-1]{opt}{resume}, 'resume: resume => 1');
+	# explicit Play: no resume (the Cache retries failed ones)
 	$w->{cache}{busy} = 0;
 	$st->request_play('aa:bb', 2);
-	ok(!$w->{cache}{starts}[-1]{opt}{resume}, 'Play: bez resume');
+	ok(!$w->{cache}{starts}[-1]{opt}{resume}, 'Play: no resume');
 }
 
 {
-	# G2: spreman disk, obican load, posao na drajvu pocne dok TOC putuje -> TOC greska (io) ne izbacuje disk
+	# G2: a ready disc, a plain load, a job on the drive starts while the TOC is on its way -> a TOC error (io) does not eject the disc
 	my $w = loaded();
 	$w->{async} = 1;
 	my $st = $w->{state};
 	$st->on_load;
-	$st->request_play('aa:bb', 1);    # kes krece (drajv zauzet) dok se TOC jos cita
-	is($st->drive_busy, 'cache', 'G2: drajv zauzet kesom');
+	$st->request_play('aa:bb', 1);    # the cache starts (drive busy) while the TOC is still read
+	is($st->drive_busy, 'cache', 'G2: drive busy with the cache');
 	$w->{toc_cbs}[0]->(undef, 'io');
-	is($st->snapshot->{status}, 'ready', 'G2: io greska tokom posla: disk ostaje ready');
-	is($st->snapshot->{discid}, $ID, 'G2: discid ostaje');
-	is($w->{cache}{stops}, 0, 'G2: kes nije zaustavljen');
-	# force load i dalje prikazuje gresku
+	is($st->snapshot->{status}, 'ready', 'G2: io error during a job: the disc stays ready');
+	is($st->snapshot->{discid}, $ID, 'G2: discid stays');
+	is($w->{cache}{stops}, 0, 'G2: cache not stopped');
+	# force load still shows the error
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_load(force => 1);
-	$w->{cache}{busy} = 1;    # posao na drajvu, ali force load: greska se prikazuje
+	$w->{cache}{busy} = 1;    # a job on the drive, but force load: the error is shown
 	$w->{toc_cbs}[0]->(undef, 'io');
 	is($st->snapshot->{status}, 'error', 'G2: force + io: error');
-	# bez posla na drajvu: io greska na spremnom disku i dalje vazi (disk vise nije citljiv)
+	# no job on the drive: an io error on a ready disc still applies (the disc is no longer readable)
 	$w = loaded();
 	$w->{async} = 1;
 	$st = $w->{state};
 	$st->on_load;
 	$w->{toc_cbs}[0]->(undef, 'io');
-	is($st->snapshot->{status}, 'error', 'G2: io bez posla na drajvu: error');
+	is($st->snapshot->{status}, 'error', 'G2: io without a job on the drive: error');
 }
 
 {
-	# G4: ponovo ubacen disk se jos cita -> request_cache vraca not_ready (Waiter ponavlja), ne wrong_disc
+	# G4: a reinserted disc is still being read -> request_cache returns not_ready (the Waiter retries), not wrong_disc
 	my $w = loaded();
 	my $st = $w->{state};
 	$st->eject;
 	$w->{eject_done}->();
 	$w->{async} = 1;
-	$st->on_drive_status(4, undef);    # disk vracen: TOC zahtev u toku
-	is($st->snapshot->{status}, 'reading', 'G4: ponovno citanje: reading');
+	$st->on_drive_status(4, undef);    # disc back: TOC request in progress
+	is($st->snapshot->{status}, 'reading', 'G4: reading again: reading');
 	my ($ok, $err) = $st->request_cache($ID, 1);
-	is($err->{error}, 'not_ready', 'G4: TOC u toku -> not_ready');
-	# TOC stigao, a u drajvu je DRUGI disk (lookup jos traje): wrong_disc
+	is($err->{error}, 'not_ready', 'G4: TOC in progress -> not_ready');
+	# the TOC arrived, and the drive holds ANOTHER disc (lookup still running): wrong_disc
 	$w->{toc_cbs}[0]->($TOC2, undef);
-	is($st->snapshot->{status}, 'reading', 'G4: drugi disk, lookup u toku');
+	is($st->snapshot->{status}, 'reading', 'G4: another disc, lookup in progress');
 	($ok, $err) = $st->request_cache($ID, 1);
-	is($err->{error}, 'wrong_disc', 'G4: poznat drugi disk -> wrong_disc');
+	is($err->{error}, 'wrong_disc', 'G4: a known other disc -> wrong_disc');
 }
 
 {
-	# G5: zamena diska skrivena pauzom pomocnika: posle resume ponovljen DISC_OK cita disk (obican load)
+	# G5: a disc swap hidden by the helper pause: after resume a repeated DISC_OK reads the disc (plain load)
 	my $w = world();
 	my $st = $w->{state};
 	$st->on_drive_status(4, undef);
 	$w->{lookup}->last_cb->(mkresult());
-	is($st->snapshot->{status}, 'ready', 'G5: disk spreman');
+	is($st->snapshot->{status}, 'ready', 'G5: disc ready');
 	my $r0 = $w->{reads};
-	# posao na drajvu (pomocnik u pauzi), za to vreme disk zamenjen; status se ne javlja
+	# a job on the drive (helper paused), meanwhile the disc is swapped; no status is reported
 	$st->request_play('aa:bb', 1);
-	$w->{cache}{busy} = 0;    # kes zavrsio (npr. greska jer je disk izvadjen)
+	$w->{cache}{busy} = 0;    # the cache finished (for example an error because the disc was removed)
 	$w->{toc} = $TOC2;
 	$st->on_drive_resumed if $st->can('on_drive_resumed');
-	$st->on_drive_status(4, undef);    # pomocnik posle resume ponovo salje status (bez promene)
-	is($w->{reads}, $r0 + 1, 'G5: DISC_OK posle resume -> TOC zahtev');
-	isnt($st->snapshot->{discid}, $ID, 'G5: novi disk ucitan');
+	$st->on_drive_status(4, undef);    # after resume the helper sends the status again (no change)
+	is($w->{reads}, $r0 + 1, 'G5: DISC_OK after resume -> TOC request');
+	isnt($st->snapshot->{discid}, $ID, 'G5: new disc loaded');
 
-	# isti disk: load je no-op (stanje, lookup i kes ostaju)
+	# the same disc: load is a no-op (state, lookup and cache stay)
 	$w = world();
 	$st = $w->{state};
 	$st->on_drive_status(4, undef);
@@ -1545,14 +1545,14 @@ sub loaded {
 	my $l0 = @{ $w->{lookup}{calls} };
 	$st->on_drive_resumed if $st->can('on_drive_resumed');
 	$st->on_drive_status(4, undef);
-	is($st->snapshot->{status}, 'ready', 'G5: isti disk posle resume: ready');
-	is(scalar @{ $w->{lookup}{calls} }, $l0, 'G5: isti disk: bez novog lookup-a');
-	is($w->{cache}{clears}, 0, 'G5: isti disk: kes se ne brise');
-	is($w->{cache}{stops}, 0, 'G5: isti disk: kes se ne zaustavlja');
-	# bez resume (polling, isti status) nema novog citanja
+	is($st->snapshot->{status}, 'ready', 'G5: same disc after resume: ready');
+	is(scalar @{ $w->{lookup}{calls} }, $l0, 'G5: same disc: no new lookup');
+	is($w->{cache}{clears}, 0, 'G5: same disc: the cache is not deleted');
+	is($w->{cache}{stops}, 0, 'G5: same disc: the cache is not stopped');
+	# without resume (polling, same status) there is no new read
 	my $r1 = $w->{reads};
 	$st->on_drive_status(4, undef);
-	is($w->{reads}, $r1, 'G5: ponovljen DISC_OK bez resume: bez citanja');
+	is($w->{reads}, $r1, 'G5: repeated DISC_OK without resume: no read');
 }
 
 done_testing;

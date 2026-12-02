@@ -1,19 +1,19 @@
 package Plugins::AudioCD::Metadata::CdText;
 
-# CD-Text iz ispisa `cd-info` (libcdio). Cist Perl, bez Slim zavisnosti.
-# Format ispisa:
+# CD-Text from `cd-info` output (libcdio). Pure Perl, no Slim dependencies.
+# Output format:
 #   CD-TEXT for Disc:
 #   <TAB>PERFORMER: ...
 #   <TAB>TITLE: ...
 #   CD-TEXT for Track  1:
 #   <TAB>TITLE: ...
-# Ako disk nosi vise jezika ("Language N 'xxx':"), koristi se samo prvi blok.
+# If the disc carries several languages ("Language N 'xxx':"), only the first block is used.
 
 use strict;
 use warnings;
 use utf8;
 
-# Uvek /usr/bin/cd-info: pokvarena kopija u /usr/local/bin zasenjuje pravu.
+# Always /usr/bin/cd-info: a broken copy in /usr/local/bin shadows the real one.
 sub command {
 	my ($dev) = @_;
 	return (

@@ -1,9 +1,9 @@
 package Plugins::AudioCD::MetaCache;
 
-# JSON kes metapodataka po disc ID-u. Cist Perl, bez Slim zavisnosti.
-#   <dir>/<discid>.json         rezultat lookup-a
-#   <dir>/<discid>.manual.json  rucna izmena diska (pobedjuje, kandidati ostaju)
-#   <dir>/<discid>.jpg          korice (cover_path)
+# JSON metadata cache per disc ID. Pure Perl, no Slim dependencies.
+#   <dir>/<discid>.json         lookup result
+#   <dir>/<discid>.manual.json  manual edit of the disc (wins, candidates stay)
+#   <dir>/<discid>.jpg          cover (cover_path)
 
 use strict;
 use warnings;
@@ -73,7 +73,7 @@ sub put_manual {
 	return $self->_write("$self->{dir}/$id.manual.json", $disc);
 }
 
-# Brise rucnu izmenu (izbor izdanja posle nje je novija odluka korisnika). -> 1 obrisano, 0 nije bilo
+# Deletes the manual edit (choosing a release after it is the user's newer decision). -> 1 deleted, 0 there was none
 sub delete_manual {
 	my ($self, $id) = @_;
 	_check($id);

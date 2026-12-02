@@ -1,13 +1,13 @@
 package Plugins::AudioCD::Wave;
 
-# Talasni oblik pesme iz kesa (prikaz kao kod Roon-a): POINTS tacaka kroz celu pesmu, za svaku vrh i
-# RMS oba kanala (0..1000 od pune skale). Racuna se u posebnom procesu niskog prioriteta, iz gotovog
-# NN.flac, posle izvlacenja; zvuk koji ide plejeru se ne dira.
+# Track waveform from the cache (shown as in Roon): POINTS points across the whole track, for each the peak and
+# RMS of both channels (0..1000 of full scale). Computed in a separate low-priority process, from the finished
+# NN.flac, after extraction; the audio that goes to the player is not touched.
 #
 #   flac -d -c -s --force-raw-format --endian=little --sign=signed NN.flac \
 #     | perl -I<plugins_root> -MPlugins::AudioCD::Wave -e 'Plugins::AudioCD::Wave::main()' -- NN.flac NN.wave.json
 #
-# Cist Perl, bez Slim zavisnosti. Vrh je tacan (svaki uzorak), RMS se racuna iz svakog 8. okvira.
+# Pure Perl, no Slim dependencies. The peak is exact (every sample), RMS is computed from every 8th frame.
 
 use strict;
 use warnings;
@@ -16,9 +16,9 @@ use JSON::PP ();
 use List::Util ();
 
 use constant POINTS => 400;
-use constant STRIDE => 8;    # okvira izmedju dva uzorka za RMS
+use constant STRIDE => 8;    # frames between two samples for RMS
 
-# flac_info($file) -> { rate, channels, bits, samples } iz STREAMINFO bloka, ili undef
+# flac_info($file) -> { rate, channels, bits, samples } from the STREAMINFO block, or undef
 sub flac_info {
 	my ($f) = @_;
 	open my $fh, '<:raw', $f or return undef;
@@ -35,7 +35,7 @@ sub flac_info {
 }
 
 # compute($fh, $frames[, points => N, channels => 2]) -> { points, peak => [...], rms => [...] }
-# $fh daje sirov PCM s16le; $frames je broj okvira (uzorak po kanalu). Kraci ulaz: ostatak su nule.
+# $fh gives raw PCM s16le; $frames is the number of frames (sample per channel). Shorter input: the rest are zeros.
 sub compute {
 	my ($fh, $frames, %o) = @_;
 	my $points = $o{points} || POINTS;
@@ -70,7 +70,7 @@ sub compute {
 
 sub _scale { my $v = int($_[0] * 1000 / 32768 + 0.5); return $v > 1000 ? 1000 : $v }
 
-# write_file($path, $wave): atomski (tmp + rename)
+# write_file($path, $wave): atomic (tmp + rename)
 sub write_file {
 	my ($path, $w) = @_;
 	my $tmp = "$path.tmp";
@@ -81,7 +81,7 @@ sub write_file {
 	return 1;
 }
 
-# read_file($path) -> { points, peak, rms } ili undef
+# read_file($path) -> { points, peak, rms } or undef
 sub read_file {
 	my ($path) = @_;
 	open my $fh, '<:raw', $path or return undef;
@@ -94,7 +94,7 @@ sub read_file {
 	return { points => scalar @{ $w->{peak} }, peak => $w->{peak}, rms => $w->{rms} };
 }
 
-# Pomocni proces: argumenti <NN.flac> <izlaz.json>, PCM na stdin-u.
+# Helper process: arguments <NN.flac> <output.json>, PCM on stdin.
 sub main {
 	my ($in, $out) = @ARGV;
 	die "usage: Wave::main -- <in.flac> <out.json>\n" unless defined $in && defined $out;

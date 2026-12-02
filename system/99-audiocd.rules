@@ -1,4 +1,4 @@
-# AudioCD: kad se disk ubaci ili izvadi, pokrece se audiocd-notify@<uredjaj>.service.
-# RUN+= systemctl start (a ne SYSTEMD_WANTS): SYSTEMD_WANTS na "change" dogadjaju sa istom instancom
-# (@sr0) pokrene servis samo pri prvoj promeni posle boot-a. --no-block: udev ne ceka servis.
+# AudioCD: when a disc is inserted or removed, audiocd-notify@<device>.service is started.
+# RUN+= systemctl start (and not SYSTEMD_WANTS): SYSTEMD_WANTS on a "change" event with the same instance
+# (@sr0) starts the service only on the first change after boot. --no-block: udev does not wait for the service.
 ACTION=="change", SUBSYSTEM=="block", KERNEL=="sr[0-9]*", RUN+="/usr/bin/systemctl start --no-block audiocd-notify@%k.service"

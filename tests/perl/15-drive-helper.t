@@ -11,7 +11,7 @@ BEGIN { use_ok('Plugins::AudioCD::DriveHelper') }
 my $H = 'Plugins::AudioCD::DriveHelper';
 my $TOC = { first => 1, last => 2, leadout => 9000, tracks => [ { n => 1, lba => 0, data => 0 }, { n => 2, lba => 4500, data => 0 } ] };
 
-# lazne ioctl funkcije: beleze pozive, vracaju ono sto je u $w
+# fake ioctl functions: record calls, return what is in $w
 sub mk {
 	my (%o) = @_;
 	my $w = { status => [ 4, undef ], toc => [ $TOC, undef ], eject => [ 1, undef ], calls => [], out => [] };
@@ -29,30 +29,30 @@ sub mk {
 sub events { my ($w) = @_; my @e = map { JSON::PP->new->decode($_) } @{ $w->{out} }; @{ $w->{out} } = (); return @e }
 sub cmd { my ($w, $h) = @_; return $w->{h}->handle_line(JSON::PP->new->encode($h)) }
 
-# ---- polling: status na startu, pa samo na promenu ----
+# ---- polling: status at start, then only on change ----
 {
 	my $w = mk();
 	$w->{h}->tick;
 	my @e = events($w);
-	is_deeply(\@e, [ { ev => 'status', code => 4 } ], 'start: status jednom');
-	is_deeply($w->{calls}[0], [ status => '/dev/sr0' ], 'status za uredjaj');
+	is_deeply(\@e, [ { ev => 'status', code => 4 } ], 'start: status once');
+	is_deeply($w->{calls}[0], [ status => '/dev/sr0' ], 'status for the device');
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [], 'isti status: nema dogadjaja');
+	is_deeply([ events($w) ], [], 'same status: no event');
 	$w->{status} = [ 2, undef ];
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [ { ev => 'status', code => 2 } ], 'promena: dogadjaj');
+	is_deeply([ events($w) ], [ { ev => 'status', code => 2 } ], 'change: event');
 	$w->{status} = [ undef, 'permission' ];
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [ { ev => 'status', code => undef, err => 'permission' } ], 'greska drajva: code null, err');
+	is_deeply([ events($w) ], [ { ev => 'status', code => undef, err => 'permission' } ], 'drive error: code null, err');
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [], 'ista greska: nema dogadjaja');
+	is_deeply([ events($w) ], [], 'same error: no event');
 }
 
-# ---- izlaz: jedna linija JSON-a, ASCII ----
+# ---- output: one line of JSON, ASCII ----
 {
 	my $w = mk();
 	$w->{h}->tick;
-	like($w->{out}[0], qr/\A\{[^\n]*\}\n\z/, 'dogadjaj je jedna JSON linija sa \n');
+	like($w->{out}[0], qr/\A\{[^\n]*\}\n\z/, 'an event is one JSON line with \n');
 }
 
 # ---- pause / resume ----
@@ -64,104 +64,104 @@ sub cmd { my ($w, $h) = @_; return $w->{h}->handle_line(JSON::PP->new->encode($h
 	my $n = @{ $w->{calls} };
 	$w->{status} = [ 1, undef ];
 	$w->{h}->tick;
-	is(scalar @{ $w->{calls} }, $n, 'pauza: nema ioctl-a');
-	is_deeply([ events($w) ], [], 'pauza: nema dogadjaja');
+	is(scalar @{ $w->{calls} }, $n, 'pause: no ioctl');
+	is_deeply([ events($w) ], [], 'pause: no event');
 	ok($w->{h}->paused, 'paused');
 	cmd($w, { cmd => 'resume' });
 	ok(!$w->{h}->paused, 'resume');
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [ { ev => 'status', code => 1 } ], 'resume: novi status');
-	# resume: status se salje i ako se nije promenio (dogadjaj tokom posla je mozda propusten)
+	is_deeply([ events($w) ], [ { ev => 'status', code => 1 } ], 'resume: new status');
+	# resume: the status is sent even if it has not changed (an event during the job may have been missed)
 	cmd($w, { cmd => 'pause' });
 	cmd($w, { cmd => 'resume' });
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [ { ev => 'status', code => 1 } ], 'resume: status ponovljen i bez promene');
+	is_deeply([ events($w) ], [ { ev => 'status', code => 1 } ], 'resume: status repeated even without a change');
 }
 
-# ---- pokretanje u pauzi: prvi status tek posle resume ----
+# ---- starting paused: the first status only after resume ----
 {
 	my $w = mk(paused => 1);
 	$w->{h}->tick;
-	is(scalar @{ $w->{calls} }, 0, 'start u pauzi: nema ioctl-a');
+	is(scalar @{ $w->{calls} }, 0, 'start paused: no ioctl');
 	cmd($w, { cmd => 'resume' });
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [ { ev => 'status', code => 4 } ], 'start u pauzi: status posle resume');
+	is_deeply([ events($w) ], [ { ev => 'status', code => 4 } ], 'start paused: status after resume');
 }
 
-# ---- polling iskljucen: samo status na startu, zahtevi i dalje rade ----
+# ---- polling off: only the status at start, requests still work ----
 {
 	my $w = mk(poll => 0);
-	ok(!defined $w->{h}->interval, 'poll 0: nema periodicnog tick-a');
+	ok(!defined $w->{h}->interval, 'poll 0: no periodic tick');
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [ { ev => 'status', code => 4 } ], 'poll 0: status jednom na startu');
+	is_deeply([ events($w) ], [ { ev => 'status', code => 4 } ], 'poll 0: status once at start');
 	$w->{status} = [ 2, undef ];
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [], 'poll 0: nema periodicnog statusa');
+	is_deeply([ events($w) ], [], 'poll 0: no periodic status');
 	cmd($w, { cmd => 'pause' });
 	cmd($w, { cmd => 'resume' });
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [], 'poll 0: ni posle resume');
+	is_deeply([ events($w) ], [], 'poll 0: not after resume either');
 	cmd($w, { cmd => 'status', id => 7 });
-	is_deeply([ events($w) ], [ { ev => 'status', id => 7, code => 2 } ], 'poll 0: status na zahtev');
+	is_deeply([ events($w) ], [ { ev => 'status', id => 7, code => 2 } ], 'poll 0: status on request');
 	cmd($w, { cmd => 'config', poll => 2 });
-	is($w->{h}->interval, 2, 'config: polling ukljucen');
+	is($w->{h}->interval, 2, 'config: polling on');
 	$w->{h}->tick;
-	is_deeply([ events($w) ], [ { ev => 'status', code => 2 } ], 'config: polling ponovo javlja status');
+	is_deeply([ events($w) ], [ { ev => 'status', code => 2 } ], 'config: polling reports the status again');
 }
 
-# ---- TOC na zahtev ----
+# ---- TOC on request ----
 {
 	my $w = mk();
 	cmd($w, { cmd => 'toc', id => 3 });
-	is_deeply([ events($w) ], [ { ev => 'toc', id => 3, toc => $TOC } ], 'toc: odgovor sa id-om');
-	is_deeply($w->{calls}[-1], [ toc => '/dev/sr0' ], 'toc: podrazumevani uredjaj');
+	is_deeply([ events($w) ], [ { ev => 'toc', id => 3, toc => $TOC } ], 'toc: answer with the id');
+	is_deeply($w->{calls}[-1], [ toc => '/dev/sr0' ], 'toc: default device');
 	cmd($w, { cmd => 'toc', id => 4, dev => '/dev/sr1' });
-	is_deeply($w->{calls}[-1], [ toc => '/dev/sr1' ], 'toc: uredjaj iz zahteva');
+	is_deeply($w->{calls}[-1], [ toc => '/dev/sr1' ], 'toc: device from the request');
 	events($w);
 	$w->{toc} = [ undef, 'no_disc' ];
 	cmd($w, { cmd => 'toc', id => 5 });
-	is_deeply([ events($w) ], [ { ev => 'toc', id => 5, toc => undef, err => 'no_disc' } ], 'toc: greska');
-	# TOC radi i u pauzi (Plugin salje zahtev samo kad je drajv slobodan)
+	is_deeply([ events($w) ], [ { ev => 'toc', id => 5, toc => undef, err => 'no_disc' } ], 'toc: error');
+	# TOC works while paused too (the Plugin sends the request only when the drive is free)
 	cmd($w, { cmd => 'pause' });
 	$w->{toc} = [ $TOC, undef ];
 	cmd($w, { cmd => 'toc', id => 6 });
-	is((events($w))[0]{id}, 6, 'toc u pauzi: odgovor');
-	# ioctl koji pukne (die) ne obara pomocnika
-	$w->{h}{toc} = sub { die "puklo\n" };
+	is((events($w))[0]{id}, 6, 'toc while paused: answer');
+	# an ioctl that fails (die) does not bring down the helper
+	$w->{h}{toc} = sub { die "broke\n" };
 	cmd($w, { cmd => 'toc', id => 8 });
-	is_deeply([ events($w) ], [ { ev => 'toc', id => 8, toc => undef, err => 'io' } ], 'toc: izuzetak -> io');
+	is_deeply([ events($w) ], [ { ev => 'toc', id => 8, toc => undef, err => 'io' } ], 'toc: exception -> io');
 }
 
-# ---- eject, config, losi zahtevi, quit ----
+# ---- eject, config, bad requests, quit ----
 {
 	my $w = mk();
 	cmd($w, { cmd => 'eject', id => 9 });
 	is_deeply([ events($w) ], [ { ev => 'eject', id => 9, ok => 1 } ], 'eject: ok');
 	$w->{eject} = [ undef, 'io' ];
 	cmd($w, { cmd => 'eject', id => 10 });
-	is_deeply([ events($w) ], [ { ev => 'eject', id => 10, ok => 0, err => 'io' } ], 'eject: greska');
+	is_deeply([ events($w) ], [ { ev => 'eject', id => 10, ok => 0, err => 'io' } ], 'eject: error');
 
 	cmd($w, { cmd => 'config', dev => '/dev/sr9' });
 	$w->{h}->tick;
-	is_deeply($w->{calls}[-1], [ status => '/dev/sr9' ], 'config: novi uredjaj');
+	is_deeply($w->{calls}[-1], [ status => '/dev/sr9' ], 'config: new device');
 	events($w);
 
-	$w->{h}->handle_line('nije json');
-	is((events($w))[0]{ev}, 'error', 'los JSON: error dogadjaj');
-	cmd($w, { cmd => 'nepoznato' });
-	is_deeply([ events($w) ], [ { ev => 'error', err => 'bad_cmd' } ], 'nepoznata komanda');
-	is($w->{h}->handle_line(''), 1, 'prazna linija se ignorise');
-	is(cmd($w, { cmd => 'quit' }), 0, 'quit: kraj petlje');
+	$w->{h}->handle_line('not json');
+	is((events($w))[0]{ev}, 'error', 'bad JSON: error event');
+	cmd($w, { cmd => 'unknown' });
+	is_deeply([ events($w) ], [ { ev => 'error', err => 'bad_cmd' } ], 'unknown command');
+	is($w->{h}->handle_line(''), 1, 'an empty line is ignored');
+	is(cmd($w, { cmd => 'quit' }), 0, 'quit: end of the loop');
 }
 
-# ---- pravi proces: argv kao u Plugin-u, stdin/stdout, EOF na stdin-u gasi pomocnika ----
+# ---- real process: argv as in the Plugin, stdin/stdout, EOF on stdin stops the helper ----
 {
 	my $lib = File::Spec->rel2abs('lib');
 	my $script = 'Plugins::AudioCD::DriveHelper::main()';
 	my $pid = open(my $out, '-|') // die "fork: $!";
 	if (!$pid) {
-		# dete: pipe za stdin pravi shell, uredjaj ne postoji -> status sa greskom no_device
-		exec('sh', '-c', q{printf '{"cmd":"toc","id":1}\n' | "$0" -I"$1" -MPlugins::AudioCD::DriveHelper -e "$2" -- --dev /nema --poll 0}, $^X, $lib, $script);
+		# child: the shell makes the pipe for stdin, the device does not exist -> status with the error no_device
+		exec('sh', '-c', q{printf '{"cmd":"toc","id":1}\n' | "$0" -I"$1" -MPlugins::AudioCD::DriveHelper -e "$2" -- --dev /missing --poll 0}, $^X, $lib, $script);
 		die "exec: $!";
 	}
 	local $SIG{ALRM} = sub { kill 'KILL', $pid; die "timeout\n" };
@@ -169,10 +169,10 @@ sub cmd { my ($w, $h) = @_; return $w->{h}->handle_line(JSON::PP->new->encode($h
 	my @lines = <$out>;
 	close $out;
 	alarm 0;
-	is($?, 0, 'pomocnik izlazi sa 0 na EOF stdin-a');
+	is($?, 0, 'the helper exits with 0 on stdin EOF');
 	my @e = map { JSON::PP->new->decode($_) } @lines;
 	is_deeply(\@e, [ { ev => 'status', code => undef, err => 'no_device' }, { ev => 'toc', id => 1, toc => undef, err => 'no_device' } ],
-		'pravi proces: status na startu i odgovor na toc') or diag explain \@lines;
+		'real process: status at start and answer to toc') or diag explain \@lines;
 }
 
 done_testing;

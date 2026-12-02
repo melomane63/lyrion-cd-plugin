@@ -30,7 +30,7 @@ sub mk {
 		argv => sub { push @{ $w->{argv_paused} }, $_[0]; return [ 'perl', 'helper', $_[0] ? '--paused' : () ] },
 		spawn => sub {
 			my %a = @_;
-			die "spawn puca\n" if $w->{spawn_fail};
+			die "spawn fails\n" if $w->{spawn_fail};
 			my $j = FakeJob->new(%a);
 			push @{ $w->{jobs} }, $j;
 			return $j;
@@ -47,93 +47,93 @@ sub mk {
 sub job { $_[0]{jobs}[-1] }
 sub fire { my ($w, $secs) = @_; my @t = grep { !$_->{cancelled} && !$_->{fired} && (!defined $secs || $_->{secs} == $secs) } @{ $w->{timers} }; for (@t) { $_->{fired} = 1; $_->{cb}->() } return scalar @t }
 
-# ---- pokretanje: stdin pipe, linije, status dogadjaji ----
+# ---- start: stdin pipe, lines, status events ----
 {
 	my $w = mk();
-	ok(!$w->{c}->running, 'pre start-a ne radi');
+	ok(!$w->{c}->running, 'not running before start');
 	$w->{c}->start;
-	ok($w->{c}->running, 'start: radi');
-	is(scalar @{ $w->{jobs} }, 1, 'jedan proces');
+	ok($w->{c}->running, 'start: running');
+	is(scalar @{ $w->{jobs} }, 1, 'one process');
 	is(job($w)->{stdin}, 'pipe', 'spawn sa stdin => pipe');
-	is_deeply(job($w)->{argv}, [ 'perl', 'helper' ], 'argv iz Plugin-a');
-	is($w->{c}->pid, job($w)->pid, 'pid pomocnika');
+	is_deeply(job($w)->{argv}, [ 'perl', 'helper' ], 'argv from the Plugin');
+	is($w->{c}->pid, job($w)->pid, 'helper pid');
 	job($w)->line({ ev => 'status', code => 4 });
-	is_deeply($w->{status}, [ [ 4, undef ] ], 'status dogadjaj -> on_status');
+	is_deeply($w->{status}, [ [ 4, undef ] ], 'status event -> on_status');
 	job($w)->line({ ev => 'status', code => undef, err => 'permission' });
-	is_deeply($w->{status}[-1], [ undef, 'permission' ], 'status greska -> on_status');
+	is_deeply($w->{status}[-1], [ undef, 'permission' ], 'status error -> on_status');
 	job($w)->line('Use of uninitialized value at ...');
-	is($w->{logs}[-1][0], 'warn', 'ne-JSON linija (stderr pomocnika) se loguje');
+	is($w->{logs}[-1][0], 'warn', 'a non-JSON line (helper stderr) is logged');
 	$w->{c}->start;
-	is(scalar @{ $w->{jobs} }, 1, 'drugi start dok radi: nista');
+	is(scalar @{ $w->{jobs} }, 1, 'second start while running: nothing');
 }
 
-# ---- TOC zahtev: id, odgovor, zakasneli/nepoznat odgovor ----
+# ---- TOC request: id, answer, late/unknown answer ----
 {
 	my $w = mk();
 	$w->{c}->start;
 	my @got;
 	$w->{c}->request_toc('/dev/sr0', sub { push @got, [@_] });
 	my ($m) = job($w)->cmds;
-	is($m->{cmd}, 'toc', 'toc komanda');
-	is($m->{dev}, '/dev/sr0', 'toc: uredjaj');
+	is($m->{cmd}, 'toc', 'toc command');
+	is($m->{dev}, '/dev/sr0', 'toc: device');
 	ok($m->{id}, 'toc: id');
-	is(scalar @got, 0, 'odgovor jos nije stigao');
+	is(scalar @got, 0, 'the answer has not arrived yet');
 	my $toc = { first => 1, last => 1, leadout => 100, tracks => [ { n => 1, lba => 0, data => 0 } ] };
 	job($w)->line({ ev => 'toc', id => $m->{id}, toc => $toc });
 	is_deeply(\@got, [ [ $toc, undef ] ], 'toc: callback sa TOC-om');
 	job($w)->line({ ev => 'toc', id => $m->{id}, toc => $toc });
-	is(scalar @got, 1, 'ponovljen odgovor se ignorise');
-	ok((grep { $_->{cancelled} } @{ $w->{timers} }), 'rok zahteva otkazan posle odgovora');
+	is(scalar @got, 1, 'a repeated answer is ignored');
+	ok((grep { $_->{cancelled} } @{ $w->{timers} }), 'request deadline cancelled after the answer');
 
 	$w->{c}->request_toc('/dev/sr0', sub { push @got, [@_] });
 	my $id = (job($w)->cmds)[-1]{id};
 	job($w)->line({ ev => 'toc', id => $id, toc => undef, err => 'no_disc' });
-	is_deeply($got[-1], [ undef, 'no_disc' ], 'toc: greska');
+	is_deeply($got[-1], [ undef, 'no_disc' ], 'toc: error');
 }
 
-# ---- status i eject na zahtev ----
+# ---- status and eject on request ----
 {
 	my $w = mk();
 	$w->{c}->start;
 	my (@st, @ej);
 	$w->{c}->request_status('/dev/sr0', sub { push @st, [@_] });
 	my $m = (job($w)->cmds)[-1];
-	is($m->{cmd}, 'status', 'status komanda');
+	is($m->{cmd}, 'status', 'status command');
 	job($w)->line({ ev => 'status', id => $m->{id}, code => 2 });
-	is_deeply(\@st, [ [ 2, undef ] ], 'status na zahtev -> callback');
-	is(scalar @{ $w->{status} }, 0, 'odgovor na zahtev ne ide u on_status');
+	is_deeply(\@st, [ [ 2, undef ] ], 'status on request -> callback');
+	is(scalar @{ $w->{status} }, 0, 'an answer to a request does not go to on_status');
 	$w->{c}->eject('/dev/sr0', sub { push @ej, [@_] });
 	$m = (job($w)->cmds)[-1];
-	is($m->{cmd}, 'eject', 'eject komanda');
+	is($m->{cmd}, 'eject', 'eject command');
 	job($w)->line({ ev => 'eject', id => $m->{id}, ok => 0, err => 'io' });
-	is_deeply(\@ej, [ [ 0, 'io' ] ], 'eject odgovor');
+	is_deeply(\@ej, [ [ 0, 'io' ] ], 'eject answer');
 }
 
-# ---- pomocnik ne radi: zahtev odmah dobija gresku 'helper' ----
+# ---- the helper is not running: a request gets the 'helper' error right away ----
 {
 	my $w = mk();
 	my @got;
 	$w->{c}->request_toc('/dev/sr0', sub { push @got, [@_] });
-	is_deeply(\@got, [ [ undef, 'helper' ] ], 'bez pomocnika: toc -> helper');
+	is_deeply(\@got, [ [ undef, 'helper' ] ], 'without the helper: toc -> helper');
 	$w->{c}->eject('/dev/sr0', sub { push @got, [@_] });
-	is_deeply($got[-1], [ 0, 'helper' ], 'bez pomocnika: eject -> helper');
+	is_deeply($got[-1], [ 0, 'helper' ], 'without the helper: eject -> helper');
 }
 
-# ---- rok zahteva: greska 'timeout' i pomocnik se ubija ----
+# ---- request deadline: 'timeout' error and the helper is killed ----
 {
 	my $w = mk(timeout => 45);
 	$w->{c}->start;
 	my @got;
 	$w->{c}->request_toc('/dev/sr0', sub { push @got, [@_] });
-	is(fire($w, 45), 1, 'rok zahteva istekao');
+	is(fire($w, 45), 1, 'request deadline expired');
 	is_deeply(\@got, [ [ undef, 'drive_timeout' ] ], 'timeout -> callback (drive_timeout)');
-	is(job($w)->{killed}, 1, 'zaglavljen pomocnik se ubija');
+	is(job($w)->{killed}, 1, 'a stuck helper is killed');
 	my $id = (job($w)->cmds)[-1]{id};
 	job($w)->line({ ev => 'toc', id => $id, toc => undef, err => 'io' });
-	is(scalar @got, 1, 'odgovor posle roka se ignorise');
+	is(scalar @got, 1, 'an answer after the deadline is ignored');
 }
 
-# ---- pad pomocnika: zahtevi u toku dobijaju 'helper', restart sa backoff-om ----
+# ---- helper crash: requests in progress get 'helper', restart with backoff ----
 {
 	my $w = mk(backoff => [ 1, 5, 30 ], stable => 60);
 	$w->{c}->start;
@@ -141,53 +141,53 @@ sub fire { my ($w, $secs) = @_; my @t = grep { !$_->{cancelled} && !$_->{fired} 
 	$w->{c}->request_toc('/dev/sr0', sub { push @got, [@_] });
 	my @w;
 	job($w)->die_now(9);
-	is_deeply(\@got, [ [ undef, 'helper' ] ], 'pad: zahtev u toku dobija gresku');
-	ok(!$w->{c}->running, 'pad: ne radi');
-	ok((grep { $_->[0] eq 'warn' } @{ $w->{logs} }), 'pad se loguje');
-	is(fire($w, 1), 1, 'restart posle 1 s');
-	is(scalar @{ $w->{jobs} }, 2, 'restartovan');
+	is_deeply(\@got, [ [ undef, 'helper' ] ], 'crash: the request in progress gets an error');
+	ok(!$w->{c}->running, 'crash: not running');
+	ok((grep { $_->[0] eq 'warn' } @{ $w->{logs} }), 'the crash is logged');
+	is(fire($w, 1), 1, 'restart after 1 s');
+	is(scalar @{ $w->{jobs} }, 2, 'restarted');
 	job($w)->die_now(1);
-	is(fire($w, 5), 1, 'drugi pad: restart posle 5 s');
+	is(fire($w, 5), 1, 'second crash: restart after 5 s');
 	job($w)->die_now(1);
-	is(fire($w, 30), 1, 'treci pad: 30 s');
+	is(fire($w, 30), 1, 'third crash: 30 s');
 	job($w)->die_now(1);
-	is(fire($w, 30), 1, 'backoff ostaje na poslednjoj vrednosti');
-	$w->{now} += 100;    # radio je stabilno
+	is(fire($w, 30), 1, 'backoff stays at the last value');
+	$w->{now} += 100;    # it ran stably
 	job($w)->die_now(1);
-	is(fire($w, 1), 1, 'posle stabilnog rada backoff ispocetka');
+	is(fire($w, 1), 1, 'after stable running the backoff starts over');
 
-	# spawn puca: isto kao pad, ponovni pokusaj
+	# spawn fails: the same as a crash, a retry
 	$w->{spawn_fail} = 1;
 	job($w)->die_now(1);
 	my $n = @{ $w->{jobs} };
 	fire($w);
-	is(scalar @{ $w->{jobs} }, $n, 'spawn puca: nema procesa');
-	ok(!$w->{c}->running, 'spawn puca: ne radi');
+	is(scalar @{ $w->{jobs} }, $n, 'spawn fails: no process');
+	ok(!$w->{c}->running, 'spawn fails: not running');
 	$w->{spawn_fail} = 0;
 	fire($w);
-	ok($w->{c}->running, 'spawn ponovo radi: pomocnik pokrenut');
+	ok($w->{c}->running, 'spawn works again: helper started');
 }
 
-# ---- pauza: salje se samo promena; restart pocinje u pauzi ako je drajv zauzet ----
+# ---- pause: only a change is sent; a restart starts paused if the drive is busy ----
 {
 	my $w = mk();
 	$w->{c}->start;
 	$w->{c}->set_paused(1);
 	$w->{c}->set_paused(1);
-	is_deeply([ map { $_->{cmd} } job($w)->cmds ], ['pause'], 'pause samo jednom');
+	is_deeply([ map { $_->{cmd} } job($w)->cmds ], ['pause'], 'pause only once');
 	ok($w->{c}->paused, 'paused');
 	$w->{c}->set_paused(0);
 	is_deeply([ map { $_->{cmd} } job($w)->cmds ], [ 'pause', 'resume' ], 'resume');
 	$w->{c}->set_paused(1);
 	job($w)->die_now(1);
 	fire($w);
-	is($w->{argv_paused}[-1], 1, 'restart u pauzi: argv dobija paused');
-	is_deeply([ job($w)->cmds ], [], 'restart u pauzi: nema dodatne komande');
+	is($w->{argv_paused}[-1], 1, 'restart while paused: argv gets paused');
+	is_deeply([ job($w)->cmds ], [], 'restart while paused: no extra command');
 	$w->{c}->configure(dev => '/dev/sr1', poll => 0);
-	is_deeply((job($w)->cmds)[-1], { cmd => 'config', dev => '/dev/sr1', poll => 0 }, 'config komanda');
+	is_deeply((job($w)->cmds)[-1], { cmd => 'config', dev => '/dev/sr1', poll => 0 }, 'config command');
 }
 
-# ---- stop: quit, EOF, kill; bez restarta ----
+# ---- stop: quit, EOF, kill; no restart ----
 {
 	my $w = mk();
 	$w->{c}->start;
@@ -196,48 +196,48 @@ sub fire { my ($w, $secs) = @_; my @t = grep { !$_->{cancelled} && !$_->{fired} 
 	$w->{c}->stop;
 	my $j = job($w);
 	is((($j->cmds)[-1] // {})->{cmd}, 'quit', 'stop: quit');
-	ok($j->{closed}, 'stop: stdin zatvoren');
+	ok($j->{closed}, 'stop: stdin closed');
 	is($j->{killed}, 1, 'stop: kill');
-	is_deeply(\@got, [ [ undef, 'helper' ] ], 'stop: zahtev u toku dobija gresku');
+	is_deeply(\@got, [ [ undef, 'helper' ] ], 'stop: the request in progress gets an error');
 	$j->die_now(143);
-	is(fire($w), 0, 'posle stop-a nema restarta');
-	ok(!$w->{c}->running, 'stop: ne radi');
+	is(fire($w), 0, 'no restart after stop');
+	ok(!$w->{c}->running, 'stop: not running');
 	$w->{c}->request_toc('/dev/sr0', sub { push @got, [@_] });
-	is_deeply($got[-1], [ undef, 'helper' ], 'posle stop-a: zahtev -> helper');
+	is_deeply($got[-1], [ undef, 'helper' ], 'after stop: request -> helper');
 }
 
-# ---- pending_count: zahtevi u toku (Plugin ceka sa izbacivanjem dok TOC ioctl traje) ----
+# ---- pending_count: requests in progress (the Plugin waits with the eject while a TOC ioctl runs) ----
 {
 	my $w = mk();
 	my $c = $w->{c};
-	ok($c->can('pending_count'), 'pending_count postoji');
+	ok($c->can('pending_count'), 'pending_count exists');
 	my $pc = sub { $c->can('pending_count') ? $c->pending_count : -1 };
-	is($pc->(), 0, 'pending_count: 0 pre zahteva');
+	is($pc->(), 0, 'pending_count: 0 before a request');
 	$c->start;
 	$c->request_toc('/dev/sr0', sub { });
 	$c->request_status('/dev/sr0', sub { });
-	is($pc->(), 2, 'pending_count: dva zahteva u toku');
+	is($pc->(), 2, 'pending_count: two requests in progress');
 	my @ids = map { $_->{id} } job($w)->cmds;
 	job($w)->line({ ev => 'toc', id => $ids[0], toc => undef, err => 'no_disc' });
-	is($pc->(), 1, 'pending_count: posle odgovora');
+	is($pc->(), 1, 'pending_count: after an answer');
 	fire($w, 45);
-	is($pc->(), 0, 'pending_count: posle roka');
+	is($pc->(), 0, 'pending_count: after the deadline');
 	$c->request_toc('/dev/sr0', sub { });
 	job($w)->die_now(1);
-	is($pc->(), 0, 'pending_count: pomocnik umro -> 0');
-	$c->request_toc('/dev/sr0', sub { });    # pomocnik ne radi: odmah 'helper', nista ne ceka
-	is($pc->(), 0, 'pending_count: zahtev bez pomocnika ne ceka');
+	is($pc->(), 0, 'pending_count: helper died -> 0');
+	$c->request_toc('/dev/sr0', sub { });    # the helper is not running: 'helper' right away, nothing waits
+	is($pc->(), 0, 'pending_count: a request without the helper does not wait');
 }
 
-# ---- izuzetak u callback-u ne obara klijenta ----
+# ---- an exception in a callback does not bring down the client ----
 {
 	my $w = mk();
 	$w->{c}->start;
-	$w->{c}->request_toc('/dev/sr0', sub { die "puca\n" });
+	$w->{c}->request_toc('/dev/sr0', sub { die "boom\n" });
 	my $id = (job($w)->cmds)[-1]{id};
 	job($w)->line({ ev => 'toc', id => $id, toc => undef, err => 'io' });
-	ok((grep { $_->[1] =~ /puca/ } @{ $w->{logs} }), 'izuzetak u callback-u se loguje');
-	ok($w->{c}->running, 'klijent radi dalje');
+	ok((grep { $_->[1] =~ /boom/ } @{ $w->{logs} }), 'an exception in a callback is logged');
+	ok($w->{c}->running, 'the client keeps running');
 }
 
 done_testing;

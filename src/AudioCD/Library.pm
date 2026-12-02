@@ -1,9 +1,9 @@
 package Plugins::AudioCD::Library;
 
-# Premesti u biblioteku: gotov rip iz CD-Rips ide u folder biblioteke (isti raspored
-# <Izvodjac>/<Album>), pa se skenira samo taj folder. Cist Perl, bez Slim zavisnosti.
-# Putanje su Perl karakter stringovi; za fajl sistem se koduju preko Naming::fs_bytes.
-# Nikad se ne prepisuje: ako odrediste postoji, nista se ne menja.
+# Move to library: a finished rip from CD-Rips goes to a library folder (same layout
+# <Artist>/<Album>), then only that folder is scanned. Pure Perl, no Slim dependencies.
+# Paths are Perl character strings; for the file system they are encoded via Naming::fs_bytes.
+# Nothing is ever overwritten: if the destination exists, nothing changes.
 
 use strict;
 use warnings;
@@ -25,8 +25,8 @@ sub _clean {
 	return $p;
 }
 
-# library_dir($iz_zahteva, $iz_prefs, \@muzicki_folderi) -> ($dir, undef) | (undef, 'bad_args'|'outside_library')
-# Folder biblioteke: zahtev, pa pref, pa prvi LMS muzicki folder; apsolutan, bez '..', ispod muzickog foldera.
+# library_dir($from_request, $from_prefs, \@music_folders) -> ($dir, undef) | (undef, 'bad_args'|'outside_library')
+# Library folder: the request, then the pref, then the first LMS music folder; absolute, without '..', inside a music folder.
 sub library_dir {
 	my ($req, $pref, $media) = @_;
 	my @m = map { _clean($_) } grep { defined && length } @{ $media || [] };
@@ -52,10 +52,10 @@ sub plan_move {
 	return ($dest, undef);
 }
 
-# ---------- izbor odredista (pregled foldera biblioteke) ----------
+# ---------- choosing the destination (browsing library folders) ----------
 
-# Putanja je ispravna i lezi u nekom muzickom folderu (ili je to sam muzicki folder).
-# -> ociscena putanja | undef
+# The path is valid and lies inside some music folder (or is the music folder itself).
+# -> cleaned path | undef
 sub in_library {
 	my ($path, $media) = @_;
 	return undef unless defined $path && $path =~ m{^/} && $path !~ m{(?:^|/)\.\.?(?:/|\z)} && $path !~ /[\x00-\x1f]/;
@@ -64,10 +64,10 @@ sub in_library {
 	return (grep { $p eq $_ || index($p, "$_/") == 0 } @m) ? $p : undef;
 }
 
-# browse($path, \@muzicki_folderi, limit => 5000)
+# browse($path, \@music_folders, limit => 5000)
 # -> ({ path, parent, roots => [...], dirs => [ { name, path } ], truncated }, undef) | (undef, $err)
-# Bez putanje: koreni su muzicki folderi. Skriveni folderi (.xxx) se ne prikazuju. Sortirano bez obzira
-# na velika/mala slova.
+# Without a path: the roots are the music folders. Hidden folders (.xxx) are not shown. Sorted
+# case-insensitively.
 sub browse {
 	my ($path, $media, %o) = @_;
 	my @m = map { _clean($_) } grep { defined && length } @{ $media || [] };
@@ -96,8 +96,8 @@ sub browse {
 		truncated => $trunc }, undef);
 }
 
-# make_dir($parent, $name, \@muzicki_folderi) -> ($nova_putanja, undef) | (undef, $err)
-# Ime prolazi kroz Naming::sanitize (bezbedno za Windows/Sambu); postojeci folder je ok (vraca se).
+# make_dir($parent, $name, \@music_folders) -> ($new_path, undef) | (undef, $err)
+# The name goes through Naming::sanitize (safe for Windows/Samba); an existing folder is ok (it is returned).
 sub make_dir {
 	my ($parent, $name, $media) = @_;
 	my $p = in_library($parent, $media) or return (undef, 'outside_library');
@@ -111,8 +111,8 @@ sub make_dir {
 	return ($dest, undef);
 }
 
-# plan_move_to($src_album_dir, $odredisni_folder, $ime, $rips_root, \@muzicki_folderi) -> ($dest, $err)
-# Odrediste je <izabrani folder>/<ime> (ime podrazumevano = ime foldera rip-a); nikad se ne prepisuje.
+# plan_move_to($src_album_dir, $dest_folder, $name, $rips_root, \@music_folders) -> ($dest, $err)
+# The destination is <chosen folder>/<name> (name defaults to the rip folder name); it is never overwritten.
 sub plan_move_to {
 	my ($src, $dir, $name, $rips, $media) = @_;
 	return (undef, 'outside_rips') unless defined $src && defined $rips && length $src && length $rips;
@@ -122,7 +122,7 @@ sub plan_move_to {
 	return (undef, 'not_found') unless -d _fs($src);
 	my $d = in_library($dir, $media) or return (undef, 'outside_library');
 	return (undef, 'not_found') unless -d _fs($d);
-	# npr. muzika sa mreznog deljenja (AudioOS ga montira samo za citanje): odmah jasna greska, ne posle kopiranja
+	# for example music on a network share (AudioOS mounts it read-only): a clear error right away, not after copying
 	return (undef, 'not_writable') unless -w _fs($d);
 	(my $base = $src) =~ s{\A.*/}{};
 	my $n = defined $name && $name =~ /\S/ ? Plugins::AudioCD::Naming::sanitize($name) : $base;
@@ -132,12 +132,12 @@ sub plan_move_to {
 	return ($dest, undef);
 }
 
-# Svi fajlovi i folderi ispod $dir (relativno), folderi pre sadrzaja.
+# All files and folders under $dir (relative), folders before their content.
 sub _walk {
 	my ($dir, $rel, $out) = @_;
 	my $here = length $rel ? "$dir/$rel" : $dir;
 	opendir my $dh, _fs($here) or die "opendir: $!\n";
-	# imena su bajtovi: dekodiraj, da se _fs() kasnije ne primeni dvaput (nevalidan UTF-8 = greska, izvor ostaje)
+	# names are bytes: decode, so that _fs() is not applied twice later (invalid UTF-8 = error, the source stays)
 	my @kids = sort map { Encode::decode('UTF-8', $_, Encode::FB_CROAK | Encode::LEAVE_SRC) } grep { !/^\.\.?\z/ } readdir $dh;
 	closedir $dh;
 	for my $k (@kids) {
@@ -149,7 +149,7 @@ sub _walk {
 	return $out;
 }
 
-# Svaki fajl iz izvora mora postojati na odredistu iste velicine.
+# Every file from the source must exist at the destination with the same size.
 sub _verify_tree {
 	my ($src, $dest) = @_;
 	my $items = _walk($src, '', []);
@@ -163,7 +163,7 @@ sub _verify_tree {
 
 sub _rmdirs { rmdir _fs($_) for reverse @_; return }
 
-# Roditeljski folderi odredista; vraca \@napravljeni (za ciscenje) ili prazno pri gresci.
+# Parent folders of the destination; returns \@created (for cleanup) or empty on error.
 sub _make_parents {
 	my ($dest) = @_;
 	(my $parent = $dest) =~ s{/[^/]*\z}{};
@@ -177,18 +177,18 @@ sub _make_parents {
 	return \@made;
 }
 
-my %ACTIVE;    # odredista u toku (guard) -> 1
-my %PART;      # .part folderi u toku (sweep ih ne dira) -> 1
+my %ACTIVE;    # destinations in progress (guard) -> 1
+my %PART;      # .part folders in progress (sweep does not touch them) -> 1
 my $SEQ = 0;
 
-# Skriveno, jedinstveno ime kopije: <roditelj>/.<Album>.part-<pid>-<brojac> (skener preskace skrivene).
+# Hidden, unique copy name: <parent>/.<Album>.part-<pid>-<counter> (the scanner skips hidden ones).
 sub part_path {
 	my ($dest) = @_;
 	my ($parent, $name) = $dest =~ m{\A(.*)/([^/]*)\z} ? ($1, $2) : ('', $dest);
 	return "$parent/.$name.part-$$-" . ++$SEQ;
 }
 
-# Brise zaostale .part folderi (stari prekinuti prenosi) u $parent, osim onih koji su u toku.
+# Deletes leftover .part folders (old interrupted transfers) in $parent, except those in progress.
 sub sweep_parts {
 	my ($parent) = @_;
 	my $pb = _fs($parent);
@@ -206,8 +206,8 @@ sub sweep_parts {
 	return $n;
 }
 
-# Posle premestanja: prazan folder izvodjaca u CD-Rips se uklanja (rmdir, nikad rekurzivno;
-# nikad sam rips koren).
+# After moving: an empty artist folder in CD-Rips is removed (rmdir, never recursive;
+# never the rips root itself).
 sub _prune_empty {
 	my ($src, $rips) = @_;
 	return unless defined $rips && length $rips;
@@ -221,12 +221,12 @@ sub _prune_empty {
 
 # move_async($src, $dest, spawn => sub(\@argv, $on_exit->($status)), on_done => sub($ok, $err, $warn),
 #            rename => sub, rips_root => $dir)
-# Isti FS: rename odmah (jedna operacija nad direktorijumom). Pri EXDEV kopiranje ide u spoljnom
-# procesu (cp -R u skriveni .part), da LMS petlja ne blokira dok se stotine MB pisu na disk koji se
-# budi. Posle cp: provera velicina, ponovna provera odredista (rename bi tiho zamenio prazan folder),
-# rename .part -> $dest, brisanje izvora. Na gresku se brise delimicna kopija, izvor ostaje.
-# Ako izvor posle provere kopije ne moze da se obrise: uspeh sa upozorenjem 'source_not_removed'.
-# on_done se poziva tacno jednom; izuzetak u njemu nikad ne menja ishod premestanja.
+# Same FS: rename right away (one directory operation). On EXDEV copying runs in an external
+# process (cp -R into a hidden .part), so the LMS loop does not block while hundreds of MB are written to a disk that is
+# waking up. After cp: size check, another destination check (rename would silently replace an empty folder),
+# rename .part -> $dest, delete the source. On error the partial copy is deleted, the source stays.
+# If the source cannot be deleted after the copy check: success with the warning 'source_not_removed'.
+# on_done is called exactly once; an exception in it never changes the outcome of the move.
 sub move_async {
 	my ($src, $dest, %o) = @_;
 	my $cb = $o{on_done} || sub { };
@@ -270,9 +270,9 @@ sub move_async {
 		return $done->(undef, $code);
 	};
 	my $started = eval {
-		# cp -R bez -a/-p: vlasnik i prava se ne prenose. Na exFAT/NTFS (AudioOS muzicki disk, mount sa
-		# uid=/umask=) chown nije dozvoljen, pa je cp -a zavrsavao greskom ("failed to preserve ownership")
-		# iako su fajlovi kopirani -> copy_failed. Kopija dobija prava odredista (umask procesa).
+		# cp -R without -a/-p: owner and permissions are not carried over. On exFAT/NTFS (AudioOS music disk, mounted with
+		# uid=/umask=) chown is not allowed, so cp -a ended with an error ("failed to preserve ownership")
+		# even though the files were copied -> copy_failed. The copy gets the destination's permissions (process umask).
 		$spawn->([ 'cp', '-R', '--', $s, $pb ], sub {
 			my ($status) = @_;
 			return $fail->('copy_failed') if $status;
@@ -292,8 +292,8 @@ sub move_async {
 }
 
 # move($src, $dest, rename => sub, rips_root => $dir) -> ($ok, $err, $warn)
-# Sinhrono, samo isti fajl sistem (jedan rename); preko FS granice javlja 'move_failed' (za to
-# postoji move_async).
+# Synchronous, same file system only (one rename); across an FS boundary it reports 'move_failed' (for that
+# there is move_async).
 sub move {
 	my ($src, $dest, %o) = @_;
 	my @r;
@@ -301,8 +301,8 @@ sub move {
 	return @r;
 }
 
-# CLI za skeniranje samo tog foldera: Slim::Control::Commands::rescanCommand uzima 'full' + file URL
-# (_target) kao singledir. URL je UTF-8 procenat-kodiran.
+# CLI for scanning only that folder: Slim::Control::Commands::rescanCommand takes 'full' + a file URL
+# (_target) as singledir. The URL is UTF-8 percent-encoded.
 sub rescan_cmd {
 	my ($dest) = @_;
 	my $url = _fs($dest);
@@ -310,12 +310,12 @@ sub rescan_cmd {
 	return [ 'rescan', 'full', "file://$url" ];
 }
 
-use constant RESCAN_STEP => 30;      # s izmedju provera da li LMS jos skenira
-use constant RESCAN_MAX  => 1800;    # s, najduze cekanje
+use constant RESCAN_STEP => 30;      # s between checks whether LMS is still scanning
+use constant RESCAN_MAX  => 1800;    # s, longest wait
 
 # rescan_when_idle($dest, still_scanning => sub, timer => sub($s, $cb), run => sub(\@cmd), log => sub($msg))
-# LMS preskace (bez poruke) rescan dok traje drugo skeniranje: tada se ceka da skeniranje zavrsi
-# (provera na RESCAN_STEP s, najvise RESCAN_MAX s), pa se skenira samo taj folder; posle roka odustaje.
+# LMS skips a rescan (without a message) while another scan runs: then it waits for the scan to finish
+# (a check every RESCAN_STEP s, at most RESCAN_MAX s), then only that folder is scanned; after the deadline it gives up.
 sub rescan_when_idle {
 	my ($dest, %o) = @_;
 	my $cmd = rescan_cmd($dest);

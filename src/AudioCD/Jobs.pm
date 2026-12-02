@@ -1,14 +1,14 @@
 package Plugins::AudioCD::Jobs;
 
-# Pokretanje spoljnih procesa niskog prioriteta: fork u sopstvenoj grupi procesa,
-# stdout+stderr u pipe koji se cita neblokirajuce (linije se dele i po \n i po \r),
-# ubijanje cele grupe. Cist Perl; LMS-ov event loop se ubacuje preko set_io_backend().
+# Starting low-priority external processes: fork into their own process group,
+# stdout+stderr into a pipe that is read non-blocking (lines are split on both \n and \r),
+# killing the whole group. Pure Perl; the LMS event loop is injected via set_io_backend().
 #
 # Backend: { add_read => sub($fh, $cb), remove_read => sub($fh),
-#            timer => sub($sekundi, $cb) -> $handle, cancel_timer => sub($handle) (opciono) }
-#   child => sub($pid, $cb->($wait_status)) (opciono): event loop koji sam pokuplja decu (LMS-ov EV
-#   ima SIGCHLD handler pa bi waitpid vratio -1) javlja sirov wait status; bez njega Jobs radi waitpid.
-# Podrazumevani backend je mali select() loop koji pokrece run_loop_for_tests().
+#            timer => sub($seconds, $cb) -> $handle, cancel_timer => sub($handle) (optional) }
+#   child => sub($pid, $cb->($wait_status)) (optional): an event loop that reaps children itself (the LMS EV
+#   has a SIGCHLD handler so waitpid would return -1) reports the raw wait status; without it Jobs does waitpid.
+# The default backend is a small select() loop run by run_loop_for_tests().
 
 use strict;
 use warnings;
@@ -20,10 +20,10 @@ use Encode ();
 use Time::HiRes ();
 use Plugins::AudioCD::Tools;
 
-my %JOBS;    # pid => $job (zivi poslovi)
+my %JOBS;    # pid => $job (live jobs)
 my $BACKEND;
 
-# ---------- komanda ----------
+# ---------- command ----------
 
 sub low_prio {
 	my (@argv) = @_;
@@ -39,7 +39,7 @@ sub shell_quote {
 	return "'$s'";
 }
 
-# pipeline(\@a, \@b) -> argv za bash koji vraca gresku i kad prvi stepen padne
+# pipeline(\@a, \@b) -> argv for bash that returns an error also when the first stage fails
 sub pipeline {
 	my ($a, $b) = @_;
 	my $cmd = join(' ', map { shell_quote($_) } @$a) . ' | ' . join(' ', map { shell_quote($_) } @$b);
@@ -103,7 +103,7 @@ sub _run_once {
 	return;
 }
 
-# Pumpa citanja i tajmere dok svi poslovi ne zavrse ili istekne $timeout. Vraca 1 ako su svi zavrseni.
+# Pumps reads and timers until all jobs finish or $timeout expires. Returns 1 if all are finished.
 sub run_loop_for_tests {
 	my ($timeout) = @_;
 	$timeout = 10 unless defined $timeout;
@@ -116,42 +116,42 @@ sub run_loop_for_tests {
 	return 1;
 }
 
-# ---------- poslovi ----------
+# ---------- jobs ----------
 
 # spawn(argv => [...], on_line => sub($line), on_exit => sub($status), cwd => $dir, umask => 022,
 #       stdin => 'pipe') -> $job
-# $status je izlazni kod, 128+signal ako je proces ubijen signalom, a 255 ako se status ne moze
-# saznati (waitpid je vratio -1, npr. ECHILD zbog SIGCHLD=IGNORE).
-# stdin => 'pipe': stdin deteta je pipe u koji se pise sa $job->write_stdin($tekst) (neblokirajuce,
-# ostatak se baferuje), $job->close_stdin salje EOF; bez toga je stdin /dev/null.
+# $status is the exit code, 128+signal if the process was killed by a signal, and 255 if the status cannot
+# be found out (waitpid returned -1, for example ECHILD because of SIGCHLD=IGNORE).
+# stdin => 'pipe': the child's stdin is a pipe written with $job->write_stdin($text) (non-blocking,
+# the rest is buffered), $job->close_stdin sends EOF; without it stdin is /dev/null.
 sub spawn {
 	my ($class, %a) = @_;
 	my @argv = @{ $a{argv} || [] };
 	die "Jobs->spawn: argv is empty\n" unless @argv;
 	for (@argv) {
 		$_ = '' unless defined $_;
-		utf8::encode($_) if utf8::is_utf8($_);    # exec bi inace spustio znakove < 256 na latin-1
-		s/\0//g;                                  # NUL bi tiho presekao argument u exec-u
+		utf8::encode($_) if utf8::is_utf8($_);    # otherwise exec would downgrade characters < 256 to latin-1
+		s/\0//g;                                  # a NUL would silently cut the argument in exec
 	}
 	my $be = _backend();
 
-	STDOUT->flush;    # da dete ne udvostruci neispraznjen bafer
+	STDOUT->flush;    # so the child does not duplicate an unflushed buffer
 	STDERR->flush;
 	pipe(my $rd, my $wr) or die "pipe: $!\n";
 	my ($in_r, $in_w);
 	if (($a{stdin} // '') eq 'pipe') {
-		pipe($in_r, $in_w) or die "pipe: $!\n";    # Perl postavlja FD_CLOEXEC: drugi poslovi ga ne nasledjuju
+		pipe($in_r, $in_w) or die "pipe: $!\n";    # Perl sets FD_CLOEXEC: other jobs do not inherit it
 	}
 	my $pid = fork();
 	die "fork: $!\n" unless defined $pid;
 
 	if (!$pid) {
-		# dete: sopstvena grupa, stdin /dev/null (ili pipe), stdout+stderr u pipe
+		# child: own group, stdin /dev/null (or pipe), stdout+stderr into the pipe
 		eval {
 			POSIX::setpgid(0, 0);
-			$SIG{PIPE} = 'DEFAULT';    # LMS moze da ih ignorise, a ignorisanje se nasledjuje kroz exec
+			$SIG{PIPE} = 'DEFAULT';    # LMS may ignore them, and ignoring is inherited through exec
 			$SIG{CHLD} = 'DEFAULT';
-			# LMS vezuje STDOUT/STDERR za svoj logger (tie bez OPEN): open na njima bi pukao
+			# LMS ties STDOUT/STDERR to its logger (tie without OPEN): open on them would fail
 			for my $h (\*STDIN, \*STDOUT, \*STDERR) { untie *$h if tied *$h }
 			close $rd;
 			if ($in_r) {
@@ -174,7 +174,7 @@ sub spawn {
 		POSIX::_exit(127);
 	}
 
-	POSIX::setpgid($pid, $pid);    # trka sa detetom: kill odmah posle spawn-a mora da pogodi grupu
+	POSIX::setpgid($pid, $pid);    # race with the child: a kill right after spawn must hit the group
 	close $wr;
 	my $fl = fcntl($rd, F_GETFL, 0);
 	fcntl($rd, F_SETFL, $fl | O_NONBLOCK) if defined $fl;
@@ -208,11 +208,11 @@ sub pid { $_[0]{pid} }
 
 # ---------- stdin (spawn sa stdin => 'pipe') ----------
 
-use constant STDIN_BUF_MAX => 64 * 1024;    # bajtova koji cekaju u baferu (preko pipe-a)
+use constant STDIN_BUF_MAX => 64 * 1024;    # bytes waiting in the buffer (beyond the pipe)
 
-# write_stdin($tekst) -> 1 ako je prihvaceno, 0 ako pipe-a nema (zatvoren, dete mrtvo, bez stdin => 'pipe').
-# Nikad ne blokira: sto ne stane u pipe ceka u baferu i salje se tajmerom. Bafer je ogranicen
-# (STDIN_BUF_MAX): dete koje ne cita (zaglavljeno) dobija EOF umesto da LMS-u raste memorija.
+# write_stdin($text) -> 1 if accepted, 0 if there is no pipe (closed, child dead, without stdin => 'pipe').
+# Never blocks: what does not fit into the pipe waits in the buffer and is sent by a timer. The buffer is limited
+# (STDIN_BUF_MAX): a child that does not read (stuck) gets EOF instead of LMS memory growing.
 sub write_stdin {
 	my ($self, $data) = @_;
 	return 0 unless $self->{in} && !$self->{in_closing} && !$self->{done};
@@ -221,14 +221,14 @@ sub write_stdin {
 	$self->{wbuf} .= $data;
 	$self->_flush_stdin;
 	if ($self->{in} && length $self->{wbuf} > STDIN_BUF_MAX) {
-		warn "Jobs: stdin pid $self->{pid} ne cita (bafer " . length($self->{wbuf}) . " B); pipe se zatvara\n";
+		warn "Jobs: stdin pid $self->{pid} is not reading (buffer " . length($self->{wbuf}) . " B); closing the pipe\n";
 		$self->_close_in;
 		return 0;
 	}
 	return $self->{in} ? 1 : 0;
 }
 
-# EOF za dete kad se bafer isprazni.
+# EOF for the child when the buffer is drained.
 sub close_stdin {
 	my ($self) = @_;
 	return unless $self->{in};
@@ -240,7 +240,7 @@ sub close_stdin {
 sub _flush_stdin {
 	my ($self) = @_;
 	my $fh = $self->{in} or return;
-	local $SIG{PIPE} = 'IGNORE';    # dete umrlo: EPIPE umesto SIGPIPE-a koji bi oborio LMS
+	local $SIG{PIPE} = 'IGNORE';    # child died: EPIPE instead of a SIGPIPE that would bring LMS down
 	while (length $self->{wbuf}) {
 		my $n = syswrite($fh, $self->{wbuf});
 		if (!defined $n) {
@@ -313,7 +313,7 @@ sub _on_eof {
 	return;
 }
 
-# Status iz child hook-a; posao se zavrsava kad je i izlaz procitan do kraja (EOF).
+# Status from the child hook; the job finishes when the output has also been read to the end (EOF).
 sub _on_child {
 	my ($self, $raw) = @_;
 	return if $self->{done};
@@ -322,20 +322,20 @@ sub _on_child {
 	return;
 }
 
-# EOF pipe-a ne znaci da je proces gotov (moze da zatvori stdout i nastavi): proveravamo tajmerom
+# A pipe EOF does not mean the process is done (it can close stdout and go on): we check with a timer
 sub _try_reap {
 	my ($self) = @_;
 	return if $self->{done};
 	if ($self->{child_watch}) {
 		$self->_finish($self->{exit_raw} < 0 ? 255 : _status($self->{exit_raw})) if defined $self->{exit_raw};
-		return;    # status stize iz child hook-a
+		return;    # the status arrives from the child hook
 	}
 	my $r = waitpid($self->{pid}, POSIX::WNOHANG());
 	if ($r == $self->{pid}) {
 		$self->_finish(_status($?));
 	}
 	elsif ($r == -1) {
-		$self->_finish(255);    # status nepoznat: ne sme da prodje kao uspeh
+		$self->_finish(255);    # status unknown: must not pass as success
 	}
 	else {
 		$self->{reap_timer} = _backend()->{timer}->(0.05, sub { $self->_try_reap });
@@ -372,7 +372,7 @@ sub _finish {
 
 sub is_running { !$_[0]{done} }
 
-# SIGTERM grupi, posle 5 s SIGKILL
+# SIGTERM to the group, SIGKILL after 5 s
 sub kill {
 	my ($self) = @_;
 	return if $self->{done} || $self->{killed}++;
@@ -384,7 +384,7 @@ sub kill {
 	return;
 }
 
-# Pokupi sto vise dece ($alive se skracuje), najvise $secs; nikad blokirajuci waitpid.
+# Reap as many children as possible ($alive shrinks), for at most $secs; never a blocking waitpid.
 sub _reap_some {
 	my ($alive, $secs) = @_;
 	my $deadline = Time::HiRes::time() + $secs;
@@ -395,8 +395,8 @@ sub _reap_some {
 	return;
 }
 
-# Za shutdownPlugin: ubij sve grupe, pocisti ih bez pozivanja callback-ova. Ogranicen na ~2 s
-# (proces u D stanju na losem disku ne sme da zaglavi gasenje LMS-a).
+# For shutdownPlugin: kill all groups, clean them up without calling callbacks. Limited to ~2 s
+# (a process in D state on a bad disk must not hang the LMS shutdown).
 sub kill_all {
 	my @jobs = values %JOBS;
 	return unless @jobs;
@@ -407,10 +407,10 @@ sub kill_all {
 	}
 	my @alive = @jobs;
 	_reap_some(\@alive, 1);
-	# SIGKILL SVIM grupama (ESRCH se ignorise), i kad je vodja otisao: unuk koji ignorise TERM bi ostao sirota
+	# SIGKILL to ALL groups (ESRCH is ignored), even when the leader is gone: a grandchild that ignores TERM would stay an orphan
 	CORE::kill('KILL', -$_->{pid}) for @jobs;
 	_reap_some(\@alive, 1);
-	warn sprintf("Jobs::kill_all: nisu pokupljeni pid-ovi: %s\n", join(',', map { $_->{pid} } @alive)) if @alive;
+	warn sprintf("Jobs::kill_all: pids not reaped: %s\n", join(',', map { $_->{pid} } @alive)) if @alive;
 	for my $j (@jobs) {
 		unless ($j->{eof}) {
 			$be->{remove_read}->($j->{fh});

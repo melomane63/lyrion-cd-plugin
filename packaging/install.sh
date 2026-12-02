@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Instalira plugin AudioCD. Pokrece se kao root iz raspakovanog paketa:
+# Installs the AudioCD plugin. Run as root from the unpacked package:
 #   sudo bash install.sh
-# Plugin ide tamo gde ga stavlja i Lyrion (cache/InstalledPlugins) i upisuje se u Lyrion sa svojim
-# repozitorijumom, pa ga Lyrion posle azurira sam, kao bilo koji drugi plugin. Ova skripta je potrebna
-# samo jednom, zbog sistemskog dela (udev pravilo, tmpfiles, grupa cdrom) koji Lyrion ne moze sam.
-# Lyrion stoji dok se menjaju plugin i podesavanja, sto prekida reprodukciju na svim plejerima.
-# Pakete (cyanrip i ostalo) ne instalira sam: samo ispise sta fali.
+# The plugin goes where Lyrion puts it too (cache/InstalledPlugins) and is registered in Lyrion with its
+# repository, so Lyrion then updates it itself, like any other plugin. This script is needed
+# only once, for the system part (udev rule, tmpfiles, cdrom group) that Lyrion cannot do itself.
+# Lyrion is stopped while the plugin and settings change, which interrupts playback on all players.
+# It does not install packages (cyanrip and the rest) itself: it only prints what is missing.
 set -euo pipefail
 
 STAGE="$(cd "$(dirname "$0")" && pwd)"
 LMS=/var/lib/squeezeboxserver
 INSTALLED="$LMS/cache/InstalledPlugins/Plugins"
 PLUGIN="$INSTALLED/AudioCD"
-OLD_PLUGIN="$LMS/Plugins/AudioCD"    # rucna instalacija do 1.6.0: Lyrion je ne azurira
+OLD_PLUGIN="$LMS/Plugins/AudioCD"    # manual installation up to 1.6.0: Lyrion does not update it
 EXT_PREFS="$LMS/prefs/plugin/extensions.prefs"
 REPO_URL=https://nas963.github.io/lyrion-cd-plugin/repo.xml
 NOTIFY_DIR=/usr/local/lib/audioos
 
-# alat -> Debian paket
+# tool -> Debian package
 TOOLS="cyanrip:cyanrip cd-paranoia:cd-paranoia flac:flac cd-info:libcdio-utils eject:eject curl:curl"
 
 [ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo bash install.sh"; exit 1; }
@@ -28,11 +28,11 @@ systemctl cat lyrionmusicserver >/dev/null 2>&1 || { echo "The lyrionmusicserver
 command -v python3 >/dev/null || { echo "python3 is required."; exit 1; }
 echo "Lyrion is stopped during the installation (playback stops)."
 
-# Paket je u privremenom folderu koji get.sh brise na izlazu: vracanje ide preko get.sh.
+# The package is in a temp folder that get.sh deletes on exit: undoing goes through get.sh.
 trap 'echo "ERROR: the installation did not finish. To undo: curl -fsSL https://github.com/nas963/lyrion-cd-plugin/releases/latest/download/get.sh | sudo bash -s uninstall"; systemctl start lyrionmusicserver || true' ERR
 
-# Plugin: kao da ga je instalirao Lyrion (vlasnik squeezeboxserver, folderi 755, fajlovi 644), i upis
-# u extensions.prefs (plugin + repozitorijum). Lyrion mora da stoji: pri gasenju upisuje svoje prefs.
+# Plugin: as if Lyrion had installed it (owner squeezeboxserver, folders 755, files 644), and the entry
+# in extensions.prefs (plugin + repository). Lyrion must be stopped: it writes its prefs on shutdown.
 systemctl stop lyrionmusicserver
 rm -rf "$OLD_PLUGIN"
 mkdir -p "$INSTALLED"
@@ -47,7 +47,7 @@ python3 "$STAGE/lms-repo.py" add "$EXT_PREFS" AudioCD "$REPO_URL"
 chown squeezeboxserver:nogroup "$EXT_PREFS"
 echo "The plugin is in $PLUGIN; Lyrion updates it (repository $REPO_URL)."
 
-# Sistemski fajlovi: otkrivanje diska preko udev-a.
+# System files: disc detection via udev.
 if command -v udevadm >/dev/null && [ -d "$STAGE/system" ]; then
     install -d -m 755 "$NOTIFY_DIR"
     install -m 644 "$STAGE/system/99-audiocd.rules" /etc/udev/rules.d/99-audiocd.rules
@@ -62,13 +62,13 @@ else
     echo "No udevadm: skipping the udev rule (the disc is then found only by the background check)."
 fi
 
-# Pristup CD uredjaju.
+# Access to the CD device.
 if getent group cdrom >/dev/null && id squeezeboxserver >/dev/null 2>&1; then
     usermod -aG cdrom squeezeboxserver
     echo "The squeezeboxserver user is in the cdrom group."
 fi
 
-# Alati: samo provera.
+# Tools: check only.
 missing=""
 for pair in $TOOLS; do
     tool="${pair%%:*}"

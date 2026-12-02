@@ -1,11 +1,11 @@
 package Plugins::AudioCD::Web;
 
-# Web stranica plugina: /plugins/AudioCD/index.html (podaci i komande idu preko JSON-RPC-a),
-# omot diska /plugins/AudioCD/cover/<discid>.jpg i stavka u Extras meniju klasicnog web-a.
+# Plugin web page: /plugins/AudioCD/index.html (data and commands go over JSON-RPC),
+# disc cover /plugins/AudioCD/cover/<discid>.jpg and an item in the Extras menu of the classic web UI.
 #
-# Tekstovi: svi tokeni PLUGIN_AUDIOCD_* iz strings.txt idu u stranicu kao JSON (jezik servera),
-# pa JS koristi t('UI_...') bez ikakvog teksta u kodu. Jedan mehanizam: TT promenljiva audiocdData.
-# Cist deo (cover_discid, cover_file, ui_tokens, html_json) se testira bez LMS-a; LMS se ucitava tek u init.
+# Texts: all PLUGIN_AUDIOCD_* tokens from strings.txt go into the page as JSON (server language),
+# so the JS uses t('UI_...') without any text in the code. One mechanism: the TT variable audiocdData.
+# The pure part (cover_discid, cover_file, ui_tokens, html_json) is tested without LMS; LMS is loaded only in init.
 
 use strict;
 use warnings;
@@ -20,17 +20,17 @@ use Plugins::AudioCD::Url;
 
 use constant PAGE        => 'plugins/AudioCD/index.html';
 use constant COVER_PREFIX => 'plugins/AudioCD/cover/';
-# LMS (Slim::Web::HTTP) svaku putanju oblika /ime_WxH[_m] salje svom resizeru, koji ne zna za nase omote (404),
-# a Material Skin svakoj slici pod /plugins/ dodaje takav sufiks. Zato je URL omota plugin/cover/cd.<discid>.jpg:
-# tacka posle "cd" prekida ime koje regex resizera trazi, pa zahtev stize do nase rute (i sa sufiksom).
-# Material Skin ubacuje velicinu pre ekstenzije (_100x100_f, _50x50_o, ...); to je jedini dozvoljen sufiks.
-# Omot se vraca u originalnoj velicini (pretrazivac ga smanjuje), bez izrade novih fajlova.
+# LMS (Slim::Web::HTTP) sends every path of the form /name_WxH[_m] to its resizer, which does not know about our covers (404),
+# and Material Skin adds such a suffix to every image under /plugins/. That is why the cover URL is plugin/cover/cd.<discid>.jpg:
+# the dot after "cd" breaks the name the resizer regex looks for, so the request reaches our route (with the suffix too).
+# Material Skin inserts the size before the extension (_100x100_f, _50x50_o, ...); that is the only allowed suffix.
+# The cover is returned in its original size (the browser scales it down), without creating new files.
 use constant SIZE_SUFFIX => qr/(?:_[0-9]{1,4}x[0-9]{1,4}(?:_[a-z])?)?/;
-# isti oblik kao Cache::valid_discid: 27 znakova + '-'; nista drugo (../ je odbijeno)
+# same shape as Cache::valid_discid: 27 characters + '-'; nothing else (../ is rejected)
 use constant COVER_RE    => qr{^plugins/AudioCD/cover/(?:cd\.)?([A-Za-z0-9._-]{27}-)@{[ SIZE_SUFFIX ]}\.jpg\z};
-# Genericki CD (cd-generic.png) je u HTML/EN/plugins/AudioCD, pa ga LMS servira sam: sa sufiksom velicine
-# (cd-generic_WxH[_m].png, kako ga trazi Material) zahtev hvata LMS-ov resizer (Slim::Web::Graphics) i daje
-# sliku iz putanje skina/plugina, a bez sufiksa ide kao staticki fajl. Ova ruta je samo rezerva.
+# The generic CD (cd-generic.png) is in HTML/EN/plugins/AudioCD, so LMS serves it itself: with a size suffix
+# (cd-generic_WxH[_m].png, as Material asks for it) the request is caught by the LMS resizer (Slim::Web::Graphics), which gives
+# the image from the skin/plugin path, and without a suffix it goes as a static file. This route is only a fallback.
 use constant GENERIC_RE  => qr{^plugins/AudioCD/cd-generic@{[ SIZE_SUFFIX ]}\.png\z};
 
 my $DIR = File::Basename::dirname(__FILE__);
@@ -38,7 +38,7 @@ my $GENERIC = File::Spec->catfile($DIR, 'HTML', 'EN', 'plugins', 'AudioCD', 'cd-
 
 my $METACACHE;
 
-# URL omota (relativan, kako ga trazi Material); ProtocolHandler/State dodaju vodecu kosu crtu
+# Cover URL (relative, as Material wants it); ProtocolHandler/State add the leading slash
 sub cover_url { return Plugins::AudioCD::Url::cover_url(@_) }
 
 # plugins/AudioCD/cover/[cd.]<discid>[_WxH[_x]].jpg -> discid | undef
@@ -51,8 +51,8 @@ sub cover_discid {
 	return Plugins::AudioCD::Cache::valid_discid($id) ? $id : undef;
 }
 
-# Putanja -> (fajl, content type). Nema omota (ili losa putanja) -> genericki CD.
-# $cover_path: sub($discid) -> putanja jpg-a u MetaCache-u.
+# Path -> (file, content type). No cover (or a bad path) -> generic CD.
+# $cover_path: sub($discid) -> path of the jpg in the MetaCache.
 sub cover_file {
 	my ($path, $cover_path) = @_;
 	my $id = cover_discid($path);
@@ -63,7 +63,7 @@ sub cover_file {
 	return ($GENERIC, 'image/png');
 }
 
-# Tokeni PLUGIN_AUDIOCD_* iz strings.txt (redosled fajla).
+# PLUGIN_AUDIOCD_* tokens from strings.txt (file order).
 sub ui_tokens {
 	my ($file) = @_;
 	$file //= File::Spec->catfile($DIR, 'strings.txt');
@@ -76,7 +76,7 @@ sub ui_tokens {
 	return @t;
 }
 
-# JSON bezbedan za <script type="application/json">: samo ASCII, bez '<', '>' i '&'.
+# JSON safe for <script type="application/json">: ASCII only, no '<', '>' and '&'.
 sub html_json {
 	my ($data) = @_;
 	my $j = JSON::PP->new->ascii->canonical->encode($data);
@@ -86,20 +86,20 @@ sub html_json {
 	return $j;
 }
 
-# Nazivi tokena bez prefiksa (UI_PLAY, ERR_NO_DISC, TITLE za naziv plugina, ...) -> tekst; $string: sub($token) -> tekst.
+# Token names without the prefix (UI_PLAY, ERR_NO_DISC, TITLE for the plugin name, ...) -> text; $string: sub($token) -> text.
 sub ui_strings {
 	my ($string, @tokens) = @_;
 	my %s;
 	for my $tok (@tokens) {
 		(my $key = $tok) =~ s/^PLUGIN_AUDIOCD_?//;
 		$key = 'TITLE' if $key eq '';
-		next if $key ne 'TITLE' && $key !~ /^(?:UI|ERR)_/;    # SET_* su samo za podesavanja
+		next if $key ne 'TITLE' && $key !~ /^(?:UI|ERR)_/;    # SET_* are only for the settings
 		$s{$key} = $string->($tok);
 	}
 	return \%s;
 }
 
-# Kes-busting za JS/CSS: LMS salje staticke fajlove sa max-age od nedelju dana.
+# Cache busting for JS/CSS: LMS sends static files with a max-age of one week.
 sub _stamp {
 	my $m = 0;
 	for my $f (qw(audiocd.js audiocd.css folderpick.js)) {
@@ -138,12 +138,12 @@ sub init {
 		return Slim::Web::HTTP::filltemplatefile(PAGE, $params);
 	});
 
-	# Omot: regex nad putanjom bez vodece kose crte; fajl i content type se biraju iz iste provere
+	# Cover: regex over the path without the leading slash; file and content type are chosen from the same check
 	my $cover_path = sub { $METACACHE ? $METACACHE->cover_path($_[0]) : undef };
 	Slim::Web::Pages->addRawDownload(COVER_RE, sub { (cover_file($_[0], $cover_path))[0] },
 		sub { (cover_file($_[0], $cover_path))[1] });
 
-	# Rezerva za genericki CD (vidi GENERIC_RE); obicno ga servira sam LMS (resizer ili staticki fajl)
+	# Fallback for the generic CD (see GENERIC_RE); usually LMS serves it itself (resizer or static file)
 	Slim::Web::Pages->addRawDownload(GENERIC_RE, sub { $GENERIC }, 'image/png');
 
 	Slim::Web::Pages->addPageLinks('plugins', { PLUGIN_AUDIOCD => PAGE });
