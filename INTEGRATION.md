@@ -89,7 +89,7 @@ Config files are `KEY=value` (shell style, UTF-8). On Audio$OS it should be `CD_
 (Samba share `CD-Rips`, `force user = squeezeboxserver`, so that files the plugin creates and those the user deletes over the
 network have the same owner). The folder must be writable for `squeezeboxserver`. Rip files are 0644, folders 0755;
 an existing album folder is never overwritten (it gets the suffix `(2)`, `(3)`...). Temporary work goes into the hidden
-`.audiocd-tmp` inside that folder (same FS, so the final move is a rename). Note: the Audio$OS `docs/DIZAJN.md`
+`.audiocd-tmp` inside that folder (same FS, so the final move is a rename). Note: the Audio$OS `docs/DESIGN.md`
 mentions `/music/CD-Rips`; if that stays, `CD_RIPS_DIR` should be set to that path. The plugin assumes neither.
 
 **Play cache** (cd-paranoia | flac, the whole track in FLAC, low priority): for each new disc the first writable
