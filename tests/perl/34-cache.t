@@ -36,7 +36,14 @@ my @SPAWNS;    # { argv, cmd, out, n, on_exit, killed }
 my $fake = sub {
     my (%a) = @_;
     my @argv = @{ $a{argv} };
-    my $cmd  = $argv[-1];
+    # pipeline() argv: ... perl -e WRAPPER <count of a> a... b...; rebuilt as "'a' ... | 'b' ..." for the checks below
+    my ($e) = grep { $argv[$_] eq '-e' } 0 .. $#argv;
+    my $cmd = $argv[-1];
+    if (defined $e) {
+        my @rest = @argv[ $e + 3 .. $#argv ];
+        my @a    = splice(@rest, 0, $argv[ $e + 2 ]);
+        $cmd = join(' ', map { "'$_'" } @a) . ' | ' . join(' ', map { "'$_'" } @rest);
+    }
     my ($out) = $cmd =~ /'-o' '([^']*)'/;
     my ($tn)  = $cmd =~ /'-d' '[^']*' '(\d+)'/;
     my $sp = bless { %a, cmd => $cmd, out => $out, n => $tn, killed => 0 }, 'FakeJob';
@@ -202,7 +209,7 @@ sub mk {
     $c->start(mkdisc(), $toc, 2);
     my $sp = $SPAWNS[0];
     is_deeply [ @{ $sp->{argv} }[0 .. 4] ], [ 'nice', '-n', '10', 'ionice', '-c3' ], 'argv starts with nice -n 10 ionice -c3';
-    like $sp->{cmd}, qr/^set -o pipefail; 'cd-paranoia' '-Z' '-d' '\/dev\/sr0' '2' '-' \| 'flac' '-0' '--silent' '-f' /, 'cd-paranoia -Z u pipe ka flac -0';
+    like $sp->{cmd}, qr/^'cd-paranoia' '-Z' '-d' '\/dev\/sr0' '2' '-' \| 'flac' '-0' '--silent' '-f' /, 'cd-paranoia -Z u pipe ka flac -0';
     like $sp->{cmd}, qr/'-T' 'TITLE=Title 2'/, 'TITLE';
     like $sp->{cmd}, qr/'-T' 'ARTIST=Dvořák'/, 'ARTIST (disc artist when the track has none)';
     like $sp->{cmd}, qr/'-T' 'ALBUM=Album'/, 'ALBUM';
@@ -218,7 +225,7 @@ sub mk {
     my $s = mk(secure => 1);
     $s->start(mkdisc(), $toc, 1);
     unlike $SPAWNS[0]{cmd}, qr/'-Z'/, 'secure => 1: without -Z';
-    like $SPAWNS[0]{cmd}, qr/^set -o pipefail; 'cd-paranoia' '-d' /, 'secure => 1: default paranoia';
+    like $SPAWNS[0]{cmd}, qr/^'cd-paranoia' '-d' /, 'secure => 1: default paranoia';
     $s->stop;
 
     # quiet drive: the speed is read for every track

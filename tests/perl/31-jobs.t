@@ -27,9 +27,10 @@ is($J->can('shell_quote')->("it's"), q{'it'\''s'}, 'shell_quote apostrophe');
 is($J->can('shell_quote')->(''), "''", 'shell_quote empty');
 
 my @pl = $J->can('pipeline')->(['printf', '%s\n', 'Dvořák é "x" $HOME'], ['cat']);
-is($pl[0], '/bin/bash', 'pipeline uses bash');
-is($pl[1], '-c', 'pipeline -c');
-like($pl[2], qr/^set -o pipefail; /, 'pipeline pipefail');
+is($pl[0], $^X, 'pipeline runs perl, not bash');
+is($pl[1], '-e', 'pipeline -e');
+is($pl[3], 3, 'pipeline: argv count of the first stage');
+ok(!grep({ /bash/ } @pl), 'pipeline: no bash anywhere');
 
 sub run_job {
 	my (%a) = @_;
@@ -52,6 +53,16 @@ sub run_job {
 {
 	my (undef, $status) = run_job(argv => [ $J->can('pipeline')->(['sh', '-c', 'echo x; exit 4'], ['cat']) ]);
 	is($status, 4, 'pipefail: status of the first stage');
+}
+
+# the last failing stage wins (like pipefail), and a failing second stage counts too
+{
+	my (undef, $status) = run_job(argv => [ $J->can('pipeline')->(['sh', '-c', 'exit 4'], ['sh', '-c', 'cat >/dev/null; exit 5']) ]);
+	is($status, 5, 'pipefail: status of the last failing stage');
+	(undef, $status) = run_job(argv => [ $J->can('pipeline')->(['true'], ['sh', '-c', 'exit 6']) ]);
+	is($status, 6, 'pipefail: status of the second stage');
+	(undef, $status) = run_job(argv => [ $J->can('pipeline')->(['/nonexistent/prog'], ['cat']) ]);
+	isnt($status, 0, 'pipeline: a missing program is an error');
 }
 
 # ---- spawn: \r splits lines, status 3 ----

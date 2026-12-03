@@ -39,11 +39,31 @@ sub shell_quote {
 	return "'$s'";
 }
 
-# pipeline(\@a, \@b) -> argv for bash that returns an error also when the first stage fails
+# Runs "a | b" without a shell and exits like bash with pipefail: the status of the last stage that failed
+# (128 + signal for a stage killed by a signal), 0 when both succeed. Arguments: count of a's argv, a's argv, b's argv.
+my $PIPE_WRAPPER = <<'PERL';
+my $n = shift @ARGV;
+my @a = splice(@ARGV, 0, $n);
+my @b = @ARGV;
+pipe(my $r, my $w) or die "pipe: $!\n";
+my $pa = fork() // die "fork: $!\n";
+if (!$pa) { close $r; open(STDOUT, '>&', $w) or die "dup: $!\n"; close $w; exec { $a[0] } @a; die "exec $a[0]: $!\n" }
+my $pb = fork() // die "fork: $!\n";
+if (!$pb) { close $w; open(STDIN, '<&', $r) or die "dup: $!\n"; close $r; exec { $b[0] } @b; die "exec $b[0]: $!\n" }
+close $r; close $w;
+my $rc = 0;
+for my $p ($pa, $pb) {
+	waitpid($p, 0);
+	my $c = ($? & 127) ? 128 + ($? & 127) : $? >> 8;
+	$rc = $c if $c;
+}
+exit $rc;
+PERL
+
+# pipeline(\@a, \@b) -> argv that runs a | b and returns an error also when the first stage fails (no bash needed)
 sub pipeline {
 	my ($a, $b) = @_;
-	my $cmd = join(' ', map { shell_quote($_) } @$a) . ' | ' . join(' ', map { shell_quote($_) } @$b);
-	return ('/bin/bash', '-c', "set -o pipefail; $cmd");
+	return ($^X, '-e', $PIPE_WRAPPER, scalar(@$a), @$a, @$b);
 }
 
 # ---------- backend ----------

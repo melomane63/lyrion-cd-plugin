@@ -66,7 +66,15 @@ my $disc = { discid => $DISCID, artist => 'A', album => 'B', tracks => [ map { {
 my @SP;
 my $fake = sub {
 	my (%a) = @_;
-	my $cmd = $a{argv}[-1];
+	# pipeline() argv: ... perl -e WRAPPER <count of a> a... b...; rebuilt as "'a' ... | 'b' ..." for the checks below
+	my @argv = @{ $a{argv} };
+	my ($e) = grep { $argv[$_] eq '-e' } 0 .. $#argv;
+	my $cmd = $argv[-1];
+	if (defined $e) {
+		my @rest = @argv[ $e + 3 .. $#argv ];
+		my @a    = splice(@rest, 0, $argv[ $e + 2 ]);
+		$cmd = join(' ', map { "'$_'" } @a) . ' | ' . join(' ', map { "'$_'" } @rest);
+	}
 	my $sp = bless { %a, cmd => $cmd, killed => 0 }, 'FakeJob';
 	if ($cmd =~ /Wave::main/) {
 		($sp->{out}) = $cmd =~ /'--' '[^']*' '([^']*)'/;
@@ -92,7 +100,7 @@ my $fake = sub {
 	$SP[0]{on_exit}->(0);    # track 1 extracted
 	my @w = grep { $_->{wave} } @SP;
 	is scalar @w, 1, 'waveform of track 1 started';
-	like $w[0]{cmd}, qr/; 'flac' '-d' '-c' .*01\.flac' \| 'perl' /, 'flac -d | helper process';
+	like $w[0]{cmd}, qr/^'flac' '-d' '-c' .*01\.flac' \| 'perl' /, 'flac -d | helper process';
 	like $w[0]{cmd}, qr/01\.wave\.json'/, 'output NN.wave.json';
 	my ($t2) = grep { !$_->{wave} && $_->{out} =~ /02\.flac\.part\z/ } @SP;
 	ok $t2, 'extraction of track 2 runs alongside the waveform computation';
