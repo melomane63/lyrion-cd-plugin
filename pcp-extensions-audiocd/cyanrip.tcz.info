@@ -1,0 +1,12 @@
+Title:          cyanrip.tcz
+Description:    cyanrip built for piCorePlayer (CD ripping)
+Version:        custom
+Author:         upstream project
+Original-site:  see README.txt
+Copying-policy: see upstream project
+Size:           264.0K
+Extension_by:   melomane13
+Tags:           cd rip audio aarch64
+Comments:       Built for aarch64, piCore 16.1. Not for armv6/armv7.
+Change-log:     ----
+Current:        2026/12/02

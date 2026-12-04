@@ -1,0 +1,12 @@
+/usr
+/usr/local
+/usr/local/lib
+/usr/local/lib/libmusicbrainz5.so
+/usr/local/lib/libmusicbrainz5.so.2
+/usr/local/lib/libmusicbrainz5.so.2.0.0
+/usr/local/lib/libmusicbrainz5cc.so
+/usr/local/lib/libmusicbrainz5cc.so.2
+/usr/local/lib/libmusicbrainz5cc.so.2.0.0
+/usr/local/lib/pkgconfig
+/usr/local/lib/pkgconfig/libmusicbrainz5.pc
+/usr/local/lib/pkgconfig/libmusicbrainz5cc.pc

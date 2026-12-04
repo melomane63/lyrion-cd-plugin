@@ -1,0 +1,12 @@
+libcdio.tcz
+libcdio-paranoia.tcz
+libmusicbrainz.tcz
+curl.tcz
+libavcodec.tcz
+libavfilter.tcz
+libavformat.tcz
+libavutil.tcz
+libswresample.tcz
+libswscale.tcz
+cdrom-6.12.67-pcpCore-v8.tcz
+flac.tcz
