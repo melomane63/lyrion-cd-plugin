@@ -322,6 +322,10 @@ PLUGIN_AUDIOCD_UI_NOTE_NO_SPEED
 	EN	The drive cannot change its reading speed, so the rip ran at the default speed.
 	SR	Drajv ne može da menja brzinu čitanja, pa je rip rađen podrazumevanom brzinom.
 
+PLUGIN_AUDIOCD_UI_NOTE_REPLAYGAIN_FAILED
+	EN	ReplayGain could not be recomputed (metaflac failed), so the tracks keep cyanrip's ReplayGain tags.
+	SR	ReplayGain nije ponovo izračunat (metaflac nije uspeo), pa pesme imaju ReplayGain tagove iz cyanrip-a.
+
 PLUGIN_AUDIOCD_UI_ACCURIP_NOTFOUND
 	EN	Disc not in the AccurateRip database
 	SR	Disk nije u AccurateRip bazi

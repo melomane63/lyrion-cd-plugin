@@ -4,6 +4,7 @@ use utf8;
 use Test::More;
 use File::Temp ();
 use File::Path ();
+use File::Spec ();
 use JSON::PP ();
 
 use lib 'lib';
@@ -682,6 +683,74 @@ sub mk {
     ok(!exists $q->{started}, 'duration: a rip from the queue has no started');
     my ($c) = grep { $_->{id} ne $id2 } @{ $r->history };
     ok(defined $c->{started}, 'duration: a cancelled current rip has started');
+}
+
+# ---- ReplayGain recompute after the rip (cyanrip writes -18 dB tags on some systems) ----
+{
+    # the wrapper itself, with a fake rip and a fake metaflac that records its arguments
+    my $d = "$root/rg" . ++$n;
+    File::Path::make_path($d);
+    $d = File::Spec->rel2abs($d);    # the wrapper runs with the rip folder as cwd
+    my $log = "$d/mf.log";
+    my $mf  = "$d/metaflac";
+    open my $fh, '>', $mf or die;
+    print {$fh} "#!$^X\nopen my \$l, '>>', '$log' or die; print {\$l} join(' ', \@ARGV), \"\\n\"; exit(\$ENV{MF_FAIL} ? 1 : 0);\n";
+    close $fh;
+    chmod 0755, $mf;
+    my $run = sub {
+        my (@rip) = @_;
+        my @argv = $R->can('replaygain_argv')->($mf, @rip);
+        my $pid = open(my $out, '-|') // die "fork: $!";
+        if (!$pid) { chdir $d or die; exec { $argv[0] } @argv; die "exec: $!" }
+        local $/;
+        my $text = <$out>;
+        close $out;
+        return ($? >> 8, $text);
+    };
+    for my $f ('1.flac', '02.flac', 'Album.log', 'x.flac.part') { open my $t, '>', "$d/$f" or die; close $t }
+
+    my ($rc, $text) = $run->($^X, '-e', 'print "ripping\n"; exit 0');
+    is($rc, 0, 'replaygain wrapper: exit 0 after a good rip');
+    like($text, qr/ripping\nReplayGain: recomputing\nReplayGain: done\n/, 'replaygain wrapper: rip output, then progress lines');
+    is(slurp($log), "--remove-replay-gain --remove-tag=R128_TRACK_GAIN --remove-tag=R128_ALBUM_GAIN 02.flac 1.flac\n--add-replay-gain 02.flac 1.flac\n",
+        'replaygain wrapper: removes cyanrip tags, then adds ReplayGain over the track files only');
+
+    unlink $log;
+    ($rc, $text) = $run->($^X, '-e', 'exit 3');
+    is($rc, 3, 'replaygain wrapper: exit status of a failed rip');
+    ok(!-e $log, 'replaygain wrapper: metaflac not run after a failed rip');
+
+    local $ENV{MF_FAIL} = 1;
+    ($rc, $text) = $run->($^X, '-e', 'exit 0');
+    is($rc, 0, 'replaygain wrapper: a metaflac failure does not fail the rip');
+    like($text, qr/ReplayGain: metaflac failed/, 'replaygain wrapper: metaflac failure reported');
+
+    # Ripper: argv wrapped only with metaflac set, a failure lands in the history note
+    my $rips = fresh_rips();
+    @SPAWNS = ();
+    $AUTO = sub {
+        my ($sp) = @_;
+        write_rip($sp);
+        $sp->{on_line}->('ReplayGain: recomputing');
+        $sp->{on_line}->('ReplayGain: metaflac failed');
+        $sp->{on_exit}->(0);
+    };
+    my $r = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip', metaflac => '/usr/bin/metaflac');
+    $r->enqueue(disc => mkdisc(album => 'RG'), toc => $toc, device => '/dev/cdrom', profile => 'secure', flac_level => 5, rips_dir => $rips);
+    my @argv = @{ $SPAWNS[0]{argv} };
+    is_deeply([ @argv[0, 1, 3] ], [ $^X, '-e', '/usr/bin/metaflac' ], 'metaflac set: rip runs through the ReplayGain wrapper');
+    is($argv[5], 'nice', 'wrapped argv: the low-priority rip argv follows the count');
+    is($argv[4], scalar(@argv) - 5, 'wrapped argv: count of the rip argv');
+    is($r->history->[0]{result}, 'ok', 'metaflac failure: the rip is still ok');
+    like($r->history->[0]{note} // '', qr/\breplaygain_failed\b/, 'metaflac failure: note in the history');
+
+    @SPAWNS = ();
+    $AUTO = sub { write_rip($_[0]); $_[0]{on_exit}->(0) };
+    my $r2 = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip');
+    $r2->enqueue(disc => mkdisc(album => 'RG2'), toc => $toc, device => '/dev/cdrom', profile => 'secure', flac_level => 5, rips_dir => fresh_rips());
+    is($SPAWNS[0]{argv}[0], 'nice', 'no metaflac: the rip argv is not wrapped');
+    ok(!defined $r2->history->[0]{note}, 'no metaflac: no note');
+    $AUTO = undef;
 }
 
 # ---- on_change ----

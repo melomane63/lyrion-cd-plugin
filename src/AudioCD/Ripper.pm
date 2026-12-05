@@ -26,6 +26,36 @@ use constant RESERVE       => 50 * 1024 * 1024;
 
 my $SEQ = 0;
 
+# Runs the rip, then recomputes ReplayGain with metaflac over the tracks in the rip folder (the cwd).
+# cyanrip measures the loudness right but on some systems (Debian Bookworm, piCorePlayer) it writes
+# -18.00 dB gain tags for every track, so its REPLAYGAIN_* and R128_* tags are replaced. Arguments:
+# metaflac path, count of the rip argv, rip argv. The exit status is the rip's; a metaflac failure
+# only prints a line, the rip itself is fine.
+my $RG_WRAPPER = <<'PERL';
+$| = 1;
+my $mf = shift @ARGV;
+my $n  = shift @ARGV;
+my @a  = splice(@ARGV, 0, $n);
+system { $a[0] } @a;
+my $rc = $? == -1 ? 127 : ($? & 127) ? 128 + ($? & 127) : $? >> 8;
+exit $rc if $rc;
+opendir(my $dh, '.') or exit 0;
+my @f = sort grep { /\A\d+\.flac\z/ && -f $_ } readdir $dh;
+closedir $dh;
+exit 0 unless @f;
+print "ReplayGain: recomputing\n";
+my $ok = system($mf, '--remove-replay-gain', '--remove-tag=R128_TRACK_GAIN', '--remove-tag=R128_ALBUM_GAIN', @f) == 0
+    && system($mf, '--add-replay-gain', @f) == 0;
+print $ok ? "ReplayGain: done\n" : "ReplayGain: metaflac failed\n";
+exit 0;
+PERL
+
+# replaygain_argv($metaflac, @rip_argv) -> argv that runs the rip and then recomputes ReplayGain
+sub replaygain_argv {
+    my ($metaflac, @rip) = @_;
+    return ($^X, '-e', $RG_WRAPPER, $metaflac, scalar(@rip), @rip);
+}
+
 sub _fs { Plugins::AudioCD::Naming::fs_bytes($_[0]) }
 
 # ---------- helper functions ----------
@@ -74,6 +104,7 @@ sub new {
         rename       => $a{rename} || sub { CORE::rename($_[0], $_[1]) },
         on_change    => $a{on_change},
         cyanrip      => $a{cyanrip} || Plugins::AudioCD::Tools::find('cyanrip') || 'cyanrip',
+        metaflac     => $a{metaflac},    # path: recompute ReplayGain after the rip; undef = keep cyanrip's tags
         now          => $a{now} || sub { time },
         current      => undef,
         queue        => [],
@@ -130,7 +161,8 @@ sub _notify {
 sub _add_history {
     my ($self, $rec, $result, %extra) = @_;
     my $d = $rec->{disc};
-    my @notes = (($rec->{no_speed} ? 'no_speed' : ()), (defined $extra{note} ? $extra{note} : ()));
+    my @notes = (($rec->{no_speed} ? 'no_speed' : ()), (($rec->{replaygain} // '') eq 'failed' ? 'replaygain_failed' : ()),
+        (defined $extra{note} ? $extra{note} : ()));
     delete $extra{note};
     $extra{note} = join ',', @notes if @notes;
     unshift @{ $self->{history} }, {
@@ -408,6 +440,7 @@ sub _start {
             cover       => $cover,
         );
         push @c, '-Q' if $rec->{eject_after};
+        @c = replaygain_argv($self->{metaflac}, @c) if defined $self->{metaflac} && length $self->{metaflac};
         [@c];
     };
     unless ($argv) {
@@ -443,6 +476,10 @@ sub _on_line {
     push @{ $rec->{tail} }, $line;
     shift @{ $rec->{tail} } while @{ $rec->{tail} } > 8;
 
+    if ($line =~ /\AReplayGain: (recomputing|done|metaflac failed)\z/) {
+        $rec->{replaygain} = $1 eq 'recomputing' ? 'running' : $1 eq 'done' ? 'ok' : 'failed';
+        return;
+    }
     my $p = Plugins::AudioCD::Profiles::parse_progress($line) or return;
     my $total = scalar @{ $rec->{disc}{tracks} };
     my $changed = 0;
