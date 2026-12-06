@@ -712,8 +712,8 @@ sub mk {
     my ($rc, $text) = $run->($^X, '-e', 'print "ripping\n"; exit 0');
     is($rc, 0, 'replaygain wrapper: exit 0 after a good rip');
     like($text, qr/ripping\nReplayGain: recomputing\nReplayGain: done\n/, 'replaygain wrapper: rip output, then progress lines');
-    is(slurp($log), "--remove-replay-gain --remove-tag=R128_TRACK_GAIN --remove-tag=R128_ALBUM_GAIN 02.flac 1.flac\n--add-replay-gain 02.flac 1.flac\n",
-        'replaygain wrapper: removes cyanrip tags, then adds ReplayGain over the track files only');
+    is(slurp($log), "--add-replay-gain 02.flac 1.flac\n",
+        'replaygain wrapper: one metaflac --add-replay-gain over the track files only (cyanrip ran with -K)');
 
     unlink $log;
     ($rc, $text) = $run->($^X, '-e', 'exit 3');
@@ -723,7 +723,7 @@ sub mk {
     local $ENV{MF_FAIL} = 1;
     ($rc, $text) = $run->($^X, '-e', 'exit 0');
     is($rc, 0, 'replaygain wrapper: a metaflac failure does not fail the rip');
-    like($text, qr/ReplayGain: metaflac failed/, 'replaygain wrapper: metaflac failure reported');
+    like($text, qr/ReplayGain: metaflac failed \(exit 1\)\n/, 'replaygain wrapper: metaflac failure reported with its exit status');
 
     # Ripper: argv wrapped only with metaflac set, a failure lands in the history note
     my $rips = fresh_rips();
@@ -732,24 +732,47 @@ sub mk {
         my ($sp) = @_;
         write_rip($sp);
         $sp->{on_line}->('ReplayGain: recomputing');
-        $sp->{on_line}->('ReplayGain: metaflac failed');
+        $sp->{on_line}->('02.flac: ERROR: bad metadata');
+        $sp->{on_line}->('ReplayGain: metaflac failed (exit 1)');
         $sp->{on_exit}->(0);
     };
+    my @warn;
+    local $SIG{__WARN__} = sub { push @warn, $_[0] };
     my $r = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip', metaflac => '/usr/bin/metaflac');
     $r->enqueue(disc => mkdisc(album => 'RG'), toc => $toc, device => '/dev/cdrom', profile => 'secure', flac_level => 5, rips_dir => $rips);
     my @argv = @{ $SPAWNS[0]{argv} };
+    ok((grep { $_ eq '-K' } @argv), 'metaflac mode: cyanrip gets -K');
     is_deeply([ @argv[0, 1, 3] ], [ $^X, '-e', '/usr/bin/metaflac' ], 'metaflac set: rip runs through the ReplayGain wrapper');
     is($argv[5], 'nice', 'wrapped argv: the low-priority rip argv follows the count');
     is($argv[4], scalar(@argv) - 5, 'wrapped argv: count of the rip argv');
     is($r->history->[0]{result}, 'ok', 'metaflac failure: the rip is still ok');
     like($r->history->[0]{note} // '', qr/\breplaygain_failed\b/, 'metaflac failure: note in the history');
+    is($r->history->[0]{replaygain_error}, '02.flac: ERROR: bad metadata | exit 1', 'metaflac failure: its output in the history');
+    like(join('', @warn), qr/metaflac --add-replay-gain failed: 02\.flac: ERROR: bad metadata \| exit 1/, 'metaflac failure: its output in the log');
 
     @SPAWNS = ();
     $AUTO = sub { write_rip($_[0]); $_[0]{on_exit}->(0) };
     my $r2 = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip');
     $r2->enqueue(disc => mkdisc(album => 'RG2'), toc => $toc, device => '/dev/cdrom', profile => 'secure', flac_level => 5, rips_dir => fresh_rips());
     is($SPAWNS[0]{argv}[0], 'nice', 'no metaflac: the rip argv is not wrapped');
+    ok(!(grep { $_ eq '-K' } @{ $SPAWNS[0]{argv} }), 'no metaflac: no -K, cyanrip keeps writing its tags');
     ok(!defined $r2->history->[0]{note}, 'no metaflac: no note');
+
+    # the replayGain setting (read for every rip)
+    my $mode;
+    my $r3 = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip', metaflac => '/usr/bin/metaflac', replaygain => sub { $mode });
+    for my $c (['cyanrip', 0, 0], ['none', 1, 0], ['metaflac', 1, 1], ['bogus', 1, 1], [undef, 1, 1]) {
+        my ($m, $k, $wrap) = @$c;
+        $mode = $m;
+        @SPAWNS = ();
+        $r3->enqueue(disc => mkdisc(album => 'RG3'), toc => $toc, device => '/dev/cdrom', profile => 'secure', flac_level => 5, rips_dir => fresh_rips());
+        my @a = @{ $SPAWNS[0]{argv} };
+        my $name = defined $m ? $m : 'undef';
+        is((grep { $_ eq '-K' } @a) ? 1 : 0, $k, "replayGain $name: -K " . ($k ? 'passed' : 'not passed'));
+        is($a[0] eq $^X ? 1 : 0, $wrap, "replayGain $name: " . ($wrap ? 'metaflac wrapper' : 'no wrapper'));
+    }
+    is_deeply([ $R->can('replaygain_plan')->('metaflac', undef) ], [0, 0], 'plan: metaflac mode without metaflac = cyanrip tags');
+    is_deeply([ $R->can('replaygain_plan')->('none', undef) ], [1, 0], 'plan: none without metaflac = -K only');
     $AUTO = undef;
 }
 

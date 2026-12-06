@@ -323,8 +323,8 @@ PLUGIN_AUDIOCD_UI_NOTE_NO_SPEED
 	SR	Drajv ne može da menja brzinu čitanja, pa je rip rađen podrazumevanom brzinom.
 
 PLUGIN_AUDIOCD_UI_NOTE_REPLAYGAIN_FAILED
-	EN	ReplayGain could not be recomputed (metaflac failed), so the tracks keep cyanrip's ReplayGain tags.
-	SR	ReplayGain nije ponovo izračunat (metaflac nije uspeo), pa pesme imaju ReplayGain tagove iz cyanrip-a.
+	EN	ReplayGain could not be computed (metaflac failed), so the tracks have no ReplayGain tags. metaflac's error is in the server log.
+	SR	ReplayGain nije izračunat (metaflac nije uspeo), pa pesme nemaju ReplayGain tagove. Greška metaflac-a je u logu servera.
 
 PLUGIN_AUDIOCD_UI_ACCURIP_NOTFOUND
 	EN	Disc not in the AccurateRip database
@@ -685,6 +685,30 @@ PLUGIN_AUDIOCD_SET_ERR_AUTO_PLAY_PLAYER
 PLUGIN_AUDIOCD_SET_AUTO_RIP_PROFILE
 	EN	Automatic rip profile
 	SR	Profil automatskog ripa
+
+PLUGIN_AUDIOCD_SET_REPLAY_GAIN
+	EN	ReplayGain
+	SR	ReplayGain
+
+PLUGIN_AUDIOCD_SET_REPLAY_GAIN_DESC
+	EN	Who writes the ReplayGain tags of a rip. metaflac: cyanrip writes none and metaflac computes them for the whole album (correct with any cyanrip build; without metaflac installed, cyanrip's tags are kept). cyanrip: cyanrip's own tags (cyanrip built against an older ffmpeg writes -18.00 dB for every track). None: no ReplayGain tags.
+	SR	Ko upisuje ReplayGain tagove ripa. metaflac: cyanrip ne upisuje ništa, a metaflac ih računa za ceo album (tačno sa bilo kojim cyanrip-om; ako metaflac nije instaliran, ostaju tagovi iz cyanrip-a). cyanrip: tagovi iz samog cyanrip-a (cyanrip preveden sa starijim ffmpeg-om upisuje -18.00 dB za svaku pesmu). Bez: nema ReplayGain tagova.
+
+PLUGIN_AUDIOCD_SET_REPLAY_GAIN_METAFLAC
+	EN	Computed by metaflac (recommended)
+	SR	Računa metaflac (preporučeno)
+
+PLUGIN_AUDIOCD_SET_REPLAY_GAIN_CYANRIP
+	EN	Written by cyanrip
+	SR	Upisuje cyanrip
+
+PLUGIN_AUDIOCD_SET_REPLAY_GAIN_NONE
+	EN	None
+	SR	Bez ReplayGain-a
+
+PLUGIN_AUDIOCD_SET_ERR_REPLAY_GAIN
+	EN	ReplayGain: unknown value
+	SR	ReplayGain: nepoznata vrednost
 
 PLUGIN_AUDIOCD_SET_EJECT_AFTER
 	EN	Eject after ripping

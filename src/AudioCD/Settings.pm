@@ -21,7 +21,7 @@ use Plugins::AudioCD::Library;
 use Plugins::AudioCD::Profiles;
 
 my @CHECKBOX = qw(quietDrive autoLoad ejectAfterRip notify polling secureCache earlyPlay directPlay);
-my @SHOWN    = (qw(device ripsDir libraryDir profile quietSpeed driveOffset onInsert autoPlayPlayer autoRipProfile), @CHECKBOX);
+my @SHOWN    = (qw(device ripsDir libraryDir profile quietSpeed driveOffset onInsert autoPlayPlayer autoRipProfile replayGain), @CHECKBOX);
 
 # The folder exists (so it can be written to) or can be created: the first existing ancestor is the folder that is written to.
 sub _creatable {
@@ -73,6 +73,11 @@ sub validate {
 	if (grep { $_ eq $on } @Plugins::AudioCD::Config::ON_INSERT) { $clean{onInsert} = $on }
 	else { $err{onInsert} = 'PLUGIN_AUDIOCD_SET_ERR_ON_INSERT' }
 
+	my $rg = $s->('replayGain');
+	$rg = 'metaflac' if $rg eq '';    # not sent (a page from before 1.7.3): the default
+	if (grep { $_ eq $rg } @Plugins::AudioCD::Config::REPLAY_GAIN) { $clean{replayGain} = $rg }
+	else { $err{replayGain} = 'PLUGIN_AUDIOCD_SET_ERR_REPLAY_GAIN' }
+
 	my $player = $s->('autoPlayPlayer');
 	if ($player eq '' ? $on ne 'play' : $player =~ /^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\z/) { $clean{autoPlayPlayer} = $player }
 	else { $err{autoPlayPlayer} = 'PLUGIN_AUDIOCD_SET_ERR_AUTO_PLAY_PLAYER' }
@@ -109,6 +114,15 @@ sub on_insert_options {
 		my $label = $client ? Slim::Utils::Strings::clientString($client, $tok) : Slim::Utils::Strings::string($tok);
 		{ value => $_, label => $label }
 	} @Plugins::AudioCD::Config::ON_INSERT ];
+}
+
+sub replay_gain_options {
+	my ($client) = @_;
+	return [ map {
+		my $tok = 'PLUGIN_AUDIOCD_SET_REPLAY_GAIN_' . uc $_;
+		my $label = $client ? Slim::Utils::Strings::clientString($client, $tok) : Slim::Utils::Strings::string($tok);
+		{ value => $_, label => $label }
+	} @Plugins::AudioCD::Config::REPLAY_GAIN ];
 }
 
 # Known players by name; a saved player that is not connected now stays in the list (ID).
@@ -168,6 +182,7 @@ sub handler {
 	$params->{audiocd} = \%view;
 	$params->{audiocdProfiles} = profile_options($client);
 	$params->{audiocdOnInsert} = on_insert_options($client);
+	$params->{audiocdReplayGain} = replay_gain_options($client);
 	$params->{audiocdPlayers} = player_options($view{autoPlayPlayer});
 	$params->{audiocdRipsDefault} = Plugins::AudioCD::Config::default_rips_dir();
 	@{$params}{qw(audiocdOffsetPlaceholder audiocdOffsetNote)} = offset_note($prefs->get('driveOffsetAuto'), $client);

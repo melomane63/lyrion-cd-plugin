@@ -26,11 +26,11 @@ use constant RESERVE       => 50 * 1024 * 1024;
 
 my $SEQ = 0;
 
-# Runs the rip, then recomputes ReplayGain with metaflac over the tracks in the rip folder (the cwd).
-# cyanrip measures the loudness right but on some systems (Debian Bookworm, piCorePlayer) it writes
-# -18.00 dB gain tags for every track, so its REPLAYGAIN_* and R128_* tags are replaced. Arguments:
-# metaflac path, count of the rip argv, rip argv. The exit status is the rip's; a metaflac failure
-# only prints a line, the rip itself is fine.
+# Runs the rip, then computes ReplayGain with metaflac over the tracks in the rip folder (the cwd).
+# cyanrip built against an older ffmpeg (Debian Bookworm, some piCorePlayer builds) writes -18.00 dB
+# gain tags for every track, so in the 'metaflac' mode cyanrip gets -K (no ReplayGain tags) and metaflac
+# writes them once. Arguments: metaflac path, count of the rip argv, rip argv. The exit status is the
+# rip's; a metaflac failure only prints a line (metaflac's own error is on the lines before it).
 my $RG_WRAPPER = <<'PERL';
 $| = 1;
 my $mf = shift @ARGV;
@@ -44,11 +44,28 @@ my @f = sort grep { /\A\d+\.flac\z/ && -f $_ } readdir $dh;
 closedir $dh;
 exit 0 unless @f;
 print "ReplayGain: recomputing\n";
-my $ok = system($mf, '--remove-replay-gain', '--remove-tag=R128_TRACK_GAIN', '--remove-tag=R128_ALBUM_GAIN', @f) == 0
-    && system($mf, '--add-replay-gain', @f) == 0;
-print $ok ? "ReplayGain: done\n" : "ReplayGain: metaflac failed\n";
+system($mf, '--add-replay-gain', @f);
+my $st = $? == -1 ? "cannot run: $!" : ($? & 127) ? 'signal ' . ($? & 127) : 'exit ' . ($? >> 8);
+print $? == 0 ? "ReplayGain: done\n" : "ReplayGain: metaflac failed ($st)\n";
 exit 0;
 PERL
+
+# replaygain_plan($mode, $metaflac) -> ($cyanrip_K, $wrap_with_metaflac)
+# metaflac: cyanrip writes no ReplayGain, metaflac computes it; without metaflac on the system the same as cyanrip.
+# cyanrip: cyanrip's own tags. none: no ReplayGain tags at all.
+sub replaygain_plan {
+    my ($mode, $metaflac) = @_;
+    my $have = defined $metaflac && length $metaflac;
+    return (0, 0) if defined $mode && $mode eq 'cyanrip';
+    return (1, 0) if defined $mode && $mode eq 'none';
+    return $have ? (1, 1) : (0, 0);
+}
+
+sub _replaygain_mode {
+    my ($self) = @_;
+    my $m = $self->{replaygain} ? eval { $self->{replaygain}->() } : undef;
+    return defined $m && $m =~ /\A(?:metaflac|cyanrip|none)\z/ ? $m : 'metaflac';
+}
 
 # replaygain_argv($metaflac, @rip_argv) -> argv that runs the rip and then recomputes ReplayGain
 sub replaygain_argv {
@@ -104,7 +121,8 @@ sub new {
         rename       => $a{rename} || sub { CORE::rename($_[0], $_[1]) },
         on_change    => $a{on_change},
         cyanrip      => $a{cyanrip} || Plugins::AudioCD::Tools::find('cyanrip') || 'cyanrip',
-        metaflac     => $a{metaflac},    # path: recompute ReplayGain after the rip; undef = keep cyanrip's tags
+        metaflac     => $a{metaflac},    # path; undef = no metaflac on the system
+        replaygain   => $a{replaygain},  # sub -> metaflac | cyanrip | none (live pref); undef = 'metaflac'
         now          => $a{now} || sub { time },
         current      => undef,
         queue        => [],
@@ -174,6 +192,7 @@ sub _add_history {
         profile => $rec->{profile},
         result  => $result,
         (defined $rec->{started} ? (started => $rec->{started}) : ()),
+        (defined $rec->{replaygain_error} ? (replaygain_error => $rec->{replaygain_error}) : ()),
         %extra,
     };
     splice @{ $self->{history} }, HISTORY_MAX if @{ $self->{history} } > HISTORY_MAX;
@@ -440,7 +459,9 @@ sub _start {
             cover       => $cover,
         );
         push @c, '-Q' if $rec->{eject_after};
-        @c = replaygain_argv($self->{metaflac}, @c) if defined $self->{metaflac} && length $self->{metaflac};
+        my ($k, $wrap) = replaygain_plan($self->_replaygain_mode, $self->{metaflac});
+        push @c, '-K' if $k;
+        @c = replaygain_argv($self->{metaflac}, @c) if $wrap;
         [@c];
     };
     unless ($argv) {
@@ -476,8 +497,21 @@ sub _on_line {
     push @{ $rec->{tail} }, $line;
     shift @{ $rec->{tail} } while @{ $rec->{tail} } > 8;
 
-    if ($line =~ /\AReplayGain: (recomputing|done|metaflac failed)\z/) {
+    if ($line =~ /\AReplayGain: (recomputing|done|metaflac failed)(?: \((.*)\))?\z/) {
         $rec->{replaygain} = $1 eq 'recomputing' ? 'running' : $1 eq 'done' ? 'ok' : 'failed';
+        if ($rec->{replaygain} eq 'running') {
+            $rec->{rg_out} = [];
+        }
+        elsif ($rec->{replaygain} eq 'failed') {
+            my $err = join ' | ', @{ $rec->{rg_out} || [] }, (defined $2 ? $2 : ());
+            $rec->{replaygain_error} = length $err ? $err : 'unknown error';
+            warn "Ripper: metaflac --add-replay-gain failed: $rec->{replaygain_error}\n";
+        }
+        return;
+    }
+    if (($rec->{replaygain} // '') eq 'running') {    # metaflac's own output (stdout and stderr share the pipe)
+        push @{ $rec->{rg_out} }, $line;
+        shift @{ $rec->{rg_out} } while @{ $rec->{rg_out} } > 5;
         return;
     }
     my $p = Plugins::AudioCD::Profiles::parse_progress($line) or return;

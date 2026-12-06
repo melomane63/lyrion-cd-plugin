@@ -61,6 +61,14 @@
 		</select>
 	[% END %]
 
+	[% WRAPPER setting title="PLUGIN_AUDIOCD_SET_REPLAY_GAIN" desc="PLUGIN_AUDIOCD_SET_REPLAY_GAIN_DESC" %]
+		<select class="stdedit" name="pref_replayGain">
+			[% FOREACH p IN audiocdReplayGain %]
+			<option value="[% p.value | html %]" [% IF audiocd.replayGain == p.value %]selected[% END %]>[% p.label | html %]</option>
+			[% END %]
+		</select>
+	[% END %]
+
 	[% WRAPPER setting title="PLUGIN_AUDIOCD_SET_EJECT_AFTER" desc="" %]
 		<input type="checkbox" name="pref_ejectAfterRip" value="1" [% IF audiocd.ejectAfterRip %]checked[% END %]>
 	[% END %]
