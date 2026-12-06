@@ -570,6 +570,85 @@ sub mk {
     is($r->history->[0]{result}, 'ok', 'retry without -S succeeds');
 }
 {
+    # cyanrip refuses -S but eject is there: the retry sets the speed with eject -x
+    my $rips = fresh_rips();
+    @SPAWNS = ();
+    my $n = 0;
+    my $speed_line = 'DriveSpeed: set';
+    $AUTO = sub {
+        my ($sp) = @_;
+        if (++$n == 1) { $sp->{on_line}->('Device does not support changing speeds!'); $sp->{on_exit}->(1) }
+        else { $sp->{on_line}->($speed_line); write_rip($sp); $sp->{on_exit}->(0) }
+    };
+    my $r = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip', eject => '/usr/bin/eject');
+    $r->enqueue(disc => mkdisc(), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, rips_dir => $rips);
+    is(scalar @SPAWNS, 2, 'eject fallback: second spawn');
+    ok((grep { $_ eq '-S' } @{ $SPAWNS[0]{argv} }), 'eject fallback: the first try passes -S to cyanrip');
+    my @a = @{ $SPAWNS[1]{argv} };
+    is_deeply([ @a[0, 1, 3 .. 6] ], [ $^X, '-e', '/usr/bin/eject', '/dev/cdrom', 12, 1 ], 'eject fallback: speed wrapper with eject, device, speed, reset');
+    is($a[7], scalar(@a) - 8, 'eject fallback: count of the rip argv');
+    ok(!(grep { $_ eq '-S' } @a), 'eject fallback: no -S for cyanrip');
+    is($r->history->[0]{result}, 'ok', 'eject fallback: rip ok');
+    ok(!defined $r->history->[0]{note}, 'eject fallback: speed set, so no no_speed note');
+
+    # eject -x failed: the note stays
+    @SPAWNS = ();
+    ($n, $speed_line) = (0, 'DriveSpeed: failed');
+    $r->enqueue(disc => mkdisc(album => 'S2'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, rips_dir => fresh_rips());
+    is($r->history->[0]{note}, 'no_speed', 'eject -x failed: note no_speed');
+
+    # eject after the rip (cyanrip -Q): no speed reset on the open tray
+    @SPAWNS = ();
+    ($n, $speed_line) = (0, 'DriveSpeed: set');
+    $r->enqueue(disc => mkdisc(album => 'S3'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, eject_after => 1, rips_dir => fresh_rips());
+    is($SPAWNS[1]{argv}[6], 0, 'eject after the rip: no speed reset');
+
+    # no speed wanted (balanced, quiet off): plain retry, no wrapper
+    @SPAWNS = ();
+    $n = 0;
+    $r->enqueue(disc => mkdisc(album => 'S4'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', rips_dir => fresh_rips());
+    is($SPAWNS[1]{argv}[0], 'nice', 'no speed wanted: the retry is not wrapped');
+    $AUTO = undef;
+}
+{
+    # the speed wrapper itself, with a fake eject that records its arguments
+    my $d = "$root/sp" . ++$n;
+    File::Path::make_path($d);
+    $d = File::Spec->rel2abs($d);
+    my $log = "$d/ej.log";
+    my $ej  = "$d/eject";
+    open my $fh, '>', $ej or die;
+    print {$fh} "#!$^X\nopen my \$l, '>>', '$log' or die; print {\$l} join(' ', \@ARGV), \"\\n\"; exit(\$ENV{EJ_FAIL} ? 1 : 0);\n";
+    close $fh;
+    chmod 0755, $ej;
+    my $run = sub {
+        my ($reset, @rip) = @_;
+        my @argv = $R->can('speed_argv')->($ej, '/dev/cdrom', 12, $reset, @rip);
+        my $pid = open(my $out, '-|') // die "fork: $!";
+        if (!$pid) { exec { $argv[0] } @argv; die "exec: $!" }
+        local $/;
+        my $text = <$out>;
+        close $out;
+        return ($? >> 8, $text);
+    };
+    my ($rc, $text) = $run->(1, $^X, '-e', 'print "ripping\n"; exit 0');
+    is($rc, 0, 'speed wrapper: exit 0 after a good rip');
+    is($text, "DriveSpeed: set\nripping\n", 'speed wrapper: speed line, then the rip output');
+    is(slurp($log), "-x 12 /dev/cdrom\n-x 0 /dev/cdrom\n", 'speed wrapper: sets the speed, then back to full speed');
+    unlink $log;
+    ($rc, $text) = $run->(0, $^X, '-e', 'exit 4');
+    is($rc, 4, 'speed wrapper: exit status of the rip');
+    is(slurp($log), "-x 12 /dev/cdrom\n", 'speed wrapper: no reset when asked not to');
+    unlink $log;
+    local $ENV{EJ_FAIL} = 1;
+    ($rc, $text) = $run->(1, $^X, '-e', 'exit 0');
+    like($text, qr/\ADriveSpeed: failed\n/, 'speed wrapper: eject failure reported');
+    is(slurp($log), "-x 12 /dev/cdrom\n", 'speed wrapper: no reset after a failed set');
+    is(Plugins::AudioCD::Profiles::rip_speed('secure', undef), 8, 'rip_speed: profile speed');
+    is(Plugins::AudioCD::Profiles::rip_speed('balanced', 12), 12, 'rip_speed: quiet speed wins');
+    ok(!defined Plugins::AudioCD::Profiles::rip_speed('balanced', undef), 'rip_speed: no limit');
+}
+{
     # the retry fails in _start (no space): the queue must not stall
     my $rips = fresh_rips();
     @SPAWNS = ();

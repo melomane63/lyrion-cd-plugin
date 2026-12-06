@@ -77,6 +77,13 @@ sub _track_tags {
 	);
 }
 
+# rip_speed($profile, $quiet_speed) -> read speed for the rip, or undef (no limit)
+sub rip_speed {
+	my ($profile, $quiet) = @_;
+	my $p = $PROFILE{ $profile // '' } || $PROFILE{balanced};
+	return defined $quiet ? $quiet : $p->{speed};
+}
+
 sub rip_argv {
 	my (%a) = @_;
 	my $name = exists $PROFILE{ $a{profile} // '' } ? $a{profile} : 'balanced';
@@ -88,7 +95,7 @@ sub rip_argv {
 	push @c, '-d', $a{device} if defined $a{device};
 	push @c, '-P', $p->{paranoia} if defined $p->{paranoia};
 	push @c, '-r', $p->{retries} if defined $p->{retries};
-	my $speed = $a{no_speed} ? undef : defined $a{quiet_speed} ? $a{quiet_speed} : $p->{speed};
+	my $speed = $a{no_speed} ? undef : rip_speed($name, $a{quiet_speed});
 	push @c, '-S', $speed if defined $speed;
 	push @c, '-o', 'flac';    # flac_level is not passed on: cyanrip flac always uses maximum compression
 	push @c, '-D', $a{out_dir}, '-F', '{track}';    # <out_dir>/<N>.flac, log and cue in the same folder

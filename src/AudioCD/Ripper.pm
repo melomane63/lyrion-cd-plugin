@@ -73,6 +73,28 @@ sub replaygain_argv {
     return ($^X, '-e', $RG_WRAPPER, $metaflac, scalar(@rip), @rip);
 }
 
+# Sets the read speed with `eject -x` before the rip. Some drives (ASUS SDRW-08U7M-U) report that
+# they cannot change speed, so cyanrip refuses -S, but they do slow down when asked. Arguments: eject
+# path, device, speed, reset (1 = back to full speed after the rip), count of the rip argv, rip argv.
+# The exit status is the rip's.
+my $SPEED_WRAPPER = <<'PERL';
+$| = 1;
+my ($ej, $dev, $sp, $reset, $n) = splice(@ARGV, 0, 5);
+my @a = splice(@ARGV, 0, $n);
+my $ok = system($ej, '-x', $sp, $dev) == 0;
+print $ok ? "DriveSpeed: set\n" : "DriveSpeed: failed\n";
+system { $a[0] } @a;
+my $rc = $? == -1 ? 127 : ($? & 127) ? 128 + ($? & 127) : $? >> 8;
+system($ej, '-x', '0', $dev) if $ok && $reset;
+exit $rc;
+PERL
+
+# speed_argv($eject, $device, $speed, $reset, @rip_argv) -> argv that sets the drive speed, then runs the rip
+sub speed_argv {
+    my ($eject, $device, $speed, $reset, @rip) = @_;
+    return ($^X, '-e', $SPEED_WRAPPER, $eject, $device, $speed, $reset ? 1 : 0, scalar(@rip), @rip);
+}
+
 sub _fs { Plugins::AudioCD::Naming::fs_bytes($_[0]) }
 
 # ---------- helper functions ----------
@@ -122,6 +144,7 @@ sub new {
         on_change    => $a{on_change},
         cyanrip      => $a{cyanrip} || Plugins::AudioCD::Tools::find('cyanrip') || 'cyanrip',
         metaflac     => $a{metaflac},    # path; undef = no metaflac on the system
+        eject        => $a{eject},       # path; set the speed with eject -x when cyanrip refuses -S; undef = no fallback
         replaygain   => $a{replaygain},  # sub -> metaflac | cyanrip | none (live pref); undef = 'metaflac'
         now          => $a{now} || sub { time },
         current      => undef,
@@ -174,12 +197,13 @@ sub _notify {
     return;
 }
 
-# note: 'no_speed' (rip repeated without -S; also applies when the retry gives up in _start),
+# note: 'no_speed' (rip repeated without a speed limit: cyanrip refused -S and eject -x was not there
+# or failed; also applies when the retry gives up in _start),
 # 'check_offset' (all tracks AccurateRip mismatch, and the disc is in the database); several notes: comma separated.
 sub _add_history {
     my ($self, $rec, $result, %extra) = @_;
     my $d = $rec->{disc};
-    my @notes = (($rec->{no_speed} ? 'no_speed' : ()), (($rec->{replaygain} // '') eq 'failed' ? 'replaygain_failed' : ()),
+    my @notes = (($rec->{no_speed} && !$rec->{speed_set} ? 'no_speed' : ()), (($rec->{replaygain} // '') eq 'failed' ? 'replaygain_failed' : ()),
         (defined $extra{note} ? $extra{note} : ()));
     delete $extra{note};
     $extra{note} = join ',', @notes if @notes;
@@ -462,6 +486,10 @@ sub _start {
         my ($k, $wrap) = replaygain_plan($self->_replaygain_mode, $self->{metaflac});
         push @c, '-K' if $k;
         @c = replaygain_argv($self->{metaflac}, @c) if $wrap;
+        # cyanrip refused -S (the drive says it cannot change speed): set it with eject -x instead
+        my $speed = Plugins::AudioCD::Profiles::rip_speed($rec->{profile}, $rec->{quiet_speed});
+        @c = speed_argv($self->{eject}, $rec->{device}, $speed, !$rec->{eject_after}, @c)
+            if $rec->{no_speed} && defined $speed && defined $self->{eject} && length $self->{eject} && defined $rec->{device};
         [@c];
     };
     unless ($argv) {
@@ -497,6 +525,10 @@ sub _on_line {
     push @{ $rec->{tail} }, $line;
     shift @{ $rec->{tail} } while @{ $rec->{tail} } > 8;
 
+    if ($line =~ /\ADriveSpeed: (set|failed)\z/) {
+        $rec->{speed_set} = $1 eq 'set' ? 1 : 0;
+        return;
+    }
     if ($line =~ /\AReplayGain: (recomputing|done|metaflac failed)(?: \((.*)\))?\z/) {
         $rec->{replaygain} = $1 eq 'recomputing' ? 'running' : $1 eq 'done' ? 'ok' : 'failed';
         if ($rec->{replaygain} eq 'running') {
