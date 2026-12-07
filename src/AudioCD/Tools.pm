@@ -7,6 +7,8 @@ use strict;
 use warnings;
 use utf8;
 
+use Cwd ();
+use File::Basename ();
 use POSIX ();
 use Time::HiRes ();
 
@@ -33,6 +35,28 @@ sub find {
 	for my $dir (@dirs) {
 		my $p = "$dir/$name";
 		return $p if -f $p && -x _;
+	}
+	return undef;
+}
+
+# is_busybox($path) -> 1 when the path is busybox or a link to it (its applets lack options such as eject -x)
+sub is_busybox {
+	my ($p) = @_;
+	return 0 unless defined $p && length $p;
+	my $real = Cwd::abs_path($p) // $p;
+	return File::Basename::basename($real) =~ /\Abusybox/ ? 1 : 0;
+}
+
+# find_full($name, dirs => [...]) -> the first match that is not busybox | undef
+# By default also looks in /usr/local/bin and /usr/local/sbin (piCorePlayer extensions such as util-linux),
+# which the LMS PATH may lack.
+sub find_full {
+	my ($name, %opt) = @_;
+	my @dirs = $opt{dirs} ? @{ $opt{dirs} } : (default_dirs(), '/usr/local/bin', '/usr/local/sbin');
+	my %seen;
+	for my $dir (grep { !$seen{$_}++ } @dirs) {
+		my $p = find($name, dirs => [$dir]);
+		return $p if defined $p && !is_busybox($p);
 	}
 	return undef;
 }

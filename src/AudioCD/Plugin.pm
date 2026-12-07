@@ -485,7 +485,7 @@ sub initPlugin {
 	$RIPPER = Plugins::AudioCD::Ripper->new(
 		history_file => catdir($base, 'history.json'),
 		metaflac     => Plugins::AudioCD::Tools::find('metaflac'),
-		eject        => Plugins::AudioCD::Tools::find('eject'),
+		eject        => Plugins::AudioCD::Tools::find_full('eject'),    # eject -x: busybox eject has no -x
 		replaygain   => sub { $prefs->get('replayGain') },    # live: a settings change applies to the next rip
 		on_change    => sub { return unless $STATE; _sync_drive(); $STATE->on_rip_change; $STATE->on_jobs_changed },
 	);
