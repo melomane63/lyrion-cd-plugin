@@ -6,8 +6,15 @@ BASE="https://raw.githubusercontent.com/melomane63/lyrion-cd-plugin/refs/heads/m
 TCE="$(readlink -f /etc/sysconfig/tcedir)"
 OPT="$TCE/optional"
 EXTS="libcdio libcdio-paranoia libmusicbrainz cyanrip"
+OFFICIAL="util-linux"
 
 cd "$OPT" || { echo "Folder $OPT not found"; exit 1; }
+
+# 0. Install extensions from the official repository
+for o in $OFFICIAL; do
+  echo "Installing official extension: $o"
+  tce-load -wi "$o"
+done
 
 # 1. Download the files
 for e in $EXTS; do
@@ -33,16 +40,20 @@ for e in $EXTS; do
   tce-load -i "$e.tcz"
 done
 
-# 4. Load at boot (main extension only)
-grep -qx "cyanrip.tcz" "$TCE/onboot.lst" || echo "cyanrip.tcz" >> "$TCE/onboot.lst"
+# 4. Load at boot (cyanrip pulls its own dependencies, including flac)
+for e in cyanrip $OFFICIAL; do
+  grep -qx "$e.tcz" "$TCE/onboot.lst" || echo "$e.tcz" >> "$TCE/onboot.lst"
+done
 
 # 5. Save changes
 pcp bu
 
 # 6. Check
 echo "---"
-if which cyanrip >/dev/null 2>&1; then
-  echo "cyanrip installed: $(which cyanrip)"
-else
-  echo "cyanrip not found, check the messages above."
-fi
+for bin in cyanrip flac eject; do
+  if which "$bin" >/dev/null 2>&1; then
+    echo "$bin installed: $(which $bin)"
+  else
+    echo "$bin not found, check the messages above."
+  fi
+done
