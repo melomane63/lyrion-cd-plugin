@@ -816,11 +816,23 @@
     });
   }
 
+  // Album folder name suggested in the dialog, by the albumFolderName setting:
+  // album | artist_album | artist_year_album | year_album. A missing artist or year is left out.
+  function albumFolderName(mode, artist, year, album) {
+    var a = String(artist || '').trim();
+    var y = (String(year || '').match(/\b\d{4}\b/) || [''])[0];
+    if (mode === 'artist_album' && a) return a + ' - ' + album;
+    if (mode === 'artist_year_album' && a) return a + ' - ' + (y ? '(' + y + ') ' : '') + album;
+    if (mode === 'artist_year_album' && y) return '(' + y + ') ' + album;
+    if (mode === 'year_album' && y) return y + ' - ' + album;
+    return album;
+  }
+
   // Choosing the destination (main folder -> artist -> album folder name), then the move.
   function moveToLibrary(e) {
     var base = String(e.path || '').replace(/\/+$/, '').replace(/^.*\//, '').replace(/ \(\d+\)$/, '');    // without the " (2)" of a repeated rip
     window.FolderPicker.open({
-      prefix: 'audiocd', t: t, artist: e.artist || '', name: base, start: CFG.libraryDir || '',
+      prefix: 'audiocd', t: t, artist: e.artist || '', name: albumFolderName(CFG.albumFolderName, e.artist, e.year, base), start: CFG.libraryDir || '',
       rpc: function (args) { return rpc('', args); },
       onPick: function (dir, name) {
         run(function () { return cmd('move', 'id:' + e.id, 'dir:' + dir, 'name:' + name); }, t('UI_MOVE_STARTED'));

@@ -32,6 +32,7 @@ sub mkdisc {
         discid => $o{discid} // 'dBFBpdDGyUnu4ofAwN5ZrxozKwM-',
         artist => $o{artist} // 'Dvořák', album => $o{album} // 'Album',
         disc_number => $o{disc_number} // 1, disc_total => $o{disc_total} // 1,
+        (defined $o{year} ? (year => $o{year}) : ()),
         tracks => [ map { { n => $_, title => "Title $_" } } 1 .. 3 ],
     };
 }
@@ -134,6 +135,7 @@ sub mk {
     is($h->[0]{path}, $dir, 'path');
     is($h->[0]{discid}, 'dBFBpdDGyUnu4ofAwN5ZrxozKwM-', 'discid');
     is($h->[0]{album}, 'Album', 'album');
+    ok(!exists $h->[0]{year}, 'no year on the disc: no year in the history');
     is($h->[0]{profile}, 'secure', 'profile');
     is($h->[0]{accurip}{state}, 'match', 'accurip state');
     is_deeply($h->[0]{accurip}{tracks}, { 1 => 'match', 2 => 'match' }, 'accurip per track');
@@ -501,6 +503,15 @@ sub mk {
     is($R->can('cleanup_stale')->("$rips/missing"), 0, 'a missing folder is ok');
 }
 
+# ---- the year in the history (album folder name in Move to library) ----
+{
+    my $r = mk(hist => "$root/year-hist.json");
+    $r->_add_history({ id => 'y-1', disc => mkdisc(year => '1993'), profile => 'secure' }, 'ok');
+    $r->_add_history({ id => 'y-2', disc => mkdisc(year => ''), profile => 'secure' }, 'ok');
+    is($r->history->[1]{year}, '1993', 'history: year of the disc');
+    ok(!exists $r->history->[0]{year}, 'history: an empty year is left out');
+}
+
 # ---- shutdown and an interrupted rip (Review Focus 4) ----
 {
     my $rips = fresh_rips();
@@ -508,12 +519,13 @@ sub mk {
     @SPAWNS = ();
     $AUTO = undef;
     my $r = mk(hist => $hist);
-    my ($id1) = $r->enqueue(disc => mkdisc(), toc => $toc, device => '/dev/cdrom', rips_dir => $rips);
+    my ($id1) = $r->enqueue(disc => mkdisc(year => '1984'), toc => $toc, device => '/dev/cdrom', rips_dir => $rips);
     my ($id2) = $r->enqueue(disc => mkdisc(discid => 'second-disc-id'), toc => $toc, device => '/dev/cdrom', rips_dir => $rips);
     ok(-f "$rips/.audiocd-tmp/$id1/job.json", 'job.json marker at rip start');
     my $m = JSON::PP->new->utf8->decode(slurp("$rips/.audiocd-tmp/$id1/job.json"));
     is($m->{id}, $id1, 'marker: id');
     is($m->{artist}, 'Dvořák', 'marker: artist');
+    is($m->{year}, '1984', 'marker: year');
     is($m->{profile}, 'balanced', 'marker: profile');
     ok($m->{started}, 'marker: started');
     $r->shutdown('shutdown');
@@ -532,7 +544,7 @@ sub mk {
     File::Path::make_path("$t/rip-1-1", "$t/rip-2-2", "$t/rip-3-3");
     for my $e ([ 'rip-1-1', 'Dvořák' ], [ 'rip-2-2', 'Second' ]) {
         open my $fh, '>:raw', "$t/$e->[0]/job.json" or die;
-        print {$fh} JSON::PP->new->utf8->encode({ id => $e->[0], discid => "d-$e->[0]", artist => $e->[1], album => 'Alb', profile => 'secure', started => 1000 });
+        print {$fh} JSON::PP->new->utf8->encode({ id => $e->[0], discid => "d-$e->[0]", artist => $e->[1], album => 'Alb', year => '1977', profile => 'secure', started => 1000 });
         close $fh;
     }
     my $pre = mk(hist => $hist);
@@ -549,6 +561,7 @@ sub mk {
     is($e->{discid}, 'd-rip-1-1', 'interrupted: discid');
     is($e->{profile}, 'secure', 'interrupted: profile');
     is($e->{started}, 1000, 'interrupted: started from the marker');
+    is($e->{year}, '1977', 'interrupted: year from the marker');
     my $disk = JSON::PP->new->utf8->decode(slurp($hist));
     is(scalar @$disk, 2, 'interrupted: saved on disk');
     is($r->recover_interrupted("$rips/missing"), 0, 'recover: missing folder');

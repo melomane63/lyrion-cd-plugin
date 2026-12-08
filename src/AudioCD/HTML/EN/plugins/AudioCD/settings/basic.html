@@ -12,6 +12,14 @@
 		<input type="text" class="stdedit" name="pref_libraryDir" value="[% audiocd.libraryDir | html %]" size="50">
 	[% END %]
 
+	[% WRAPPER setting title="PLUGIN_AUDIOCD_SET_ALBUM_FOLDER" desc="PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_DESC" %]
+		<select class="stdedit" name="pref_albumFolderName">
+			[% FOREACH p IN audiocdAlbumFolder %]
+			<option value="[% p.value | html %]" [% IF audiocd.albumFolderName == p.value %]selected[% END %]>[% p.label | html %]</option>
+			[% END %]
+		</select>
+	[% END %]
+
 	[% WRAPPER setting title="PLUGIN_AUDIOCD_SET_PROFILE" desc="" %]
 		<select class="stdedit" name="pref_profile">
 			[% FOREACH p IN audiocdProfiles %]

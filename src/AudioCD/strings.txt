@@ -710,6 +710,34 @@ PLUGIN_AUDIOCD_SET_ERR_REPLAY_GAIN
 	EN	ReplayGain: unknown value
 	SR	ReplayGain: nepoznata vrednost
 
+PLUGIN_AUDIOCD_SET_ALBUM_FOLDER
+	EN	Album folder name
+	SR	Ime foldera albuma
+
+PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_DESC
+	EN	The album folder name suggested in "Move to library". You can still change it in the dialog. When the year is not known (or the rip is from an older version), it is left out.
+	SR	Ime foldera albuma koje se predlaže u „Premesti u biblioteku”. U dijalogu i dalje može da se promeni. Kad godina nije poznata (ili je rip iz starije verzije), izostavlja se.
+
+PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_ALBUM
+	EN	Album
+	SR	Album
+
+PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_ARTIST_ALBUM
+	EN	Artist - Album
+	SR	Izvođač - Album
+
+PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_ARTIST_YEAR_ALBUM
+	EN	Artist - (Year) Album
+	SR	Izvođač - (Godina) Album
+
+PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_YEAR_ALBUM
+	EN	Year - Album
+	SR	Godina - Album
+
+PLUGIN_AUDIOCD_SET_ERR_ALBUM_FOLDER
+	EN	Album folder name: unknown value
+	SR	Ime foldera albuma: nepoznata vrednost
+
 PLUGIN_AUDIOCD_SET_EJECT_AFTER
 	EN	Eject after ripping
 	SR	Izbaci disk posle ripa

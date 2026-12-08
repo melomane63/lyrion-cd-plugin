@@ -213,6 +213,7 @@ sub _add_history {
         discid  => $d->{discid},
         artist  => $d->{artist},
         album   => $d->{album},
+        (defined $d->{year} && length $d->{year} ? (year => $d->{year}) : ()),
         profile => $rec->{profile},
         result  => $result,
         (defined $rec->{started} ? (started => $rec->{started}) : ()),
@@ -397,7 +398,7 @@ sub _write_marker {
     eval {
         open my $fh, '>:raw', $f or die "open: $!\n";
         print {$fh} JSON::PP->new->utf8->canonical->encode({
-            id => $rec->{id}, discid => $d->{discid}, artist => $d->{artist}, album => $d->{album},
+            id => $rec->{id}, discid => $d->{discid}, artist => $d->{artist}, album => $d->{album}, year => $d->{year},
             profile => $rec->{profile}, started => $rec->{started} // $self->{now}->(),
         }) or die "write: $!\n";
         close $fh or die "close: $!\n";
@@ -422,7 +423,7 @@ sub recover_interrupted {
             next unless ref $m eq 'HASH' && defined $m->{id};
             next if grep { defined $_->{id} && $_->{id} eq $m->{id} } @{ $self->{history} };
             $self->_add_history({ id => $m->{id}, profile => $m->{profile},
-                disc => { discid => $m->{discid}, artist => $m->{artist}, album => $m->{album} } },
+                disc => { discid => $m->{discid}, artist => $m->{artist}, album => $m->{album}, year => $m->{year} } },
                 'error', message => 'interrupted', started => $m->{started});
         }
     }

@@ -21,7 +21,7 @@ use Plugins::AudioCD::Library;
 use Plugins::AudioCD::Profiles;
 
 my @CHECKBOX = qw(quietDrive autoLoad ejectAfterRip notify polling secureCache earlyPlay directPlay);
-my @SHOWN    = (qw(device ripsDir libraryDir profile quietSpeed driveOffset onInsert autoPlayPlayer autoRipProfile replayGain), @CHECKBOX);
+my @SHOWN    = (qw(device ripsDir libraryDir profile quietSpeed driveOffset onInsert autoPlayPlayer autoRipProfile replayGain albumFolderName), @CHECKBOX);
 
 # The folder exists (so it can be written to) or can be created: the first existing ancestor is the folder that is written to.
 sub _creatable {
@@ -78,6 +78,11 @@ sub validate {
 	if (grep { $_ eq $rg } @Plugins::AudioCD::Config::REPLAY_GAIN) { $clean{replayGain} = $rg }
 	else { $err{replayGain} = 'PLUGIN_AUDIOCD_SET_ERR_REPLAY_GAIN' }
 
+	my $af = $s->('albumFolderName');
+	$af = 'album' if $af eq '';    # not sent (a page from before 1.7.6): the default
+	if (grep { $_ eq $af } @Plugins::AudioCD::Config::ALBUM_FOLDER_NAME) { $clean{albumFolderName} = $af }
+	else { $err{albumFolderName} = 'PLUGIN_AUDIOCD_SET_ERR_ALBUM_FOLDER' }
+
 	my $player = $s->('autoPlayPlayer');
 	if ($player eq '' ? $on ne 'play' : $player =~ /^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\z/) { $clean{autoPlayPlayer} = $player }
 	else { $err{autoPlayPlayer} = 'PLUGIN_AUDIOCD_SET_ERR_AUTO_PLAY_PLAYER' }
@@ -123,6 +128,15 @@ sub replay_gain_options {
 		my $label = $client ? Slim::Utils::Strings::clientString($client, $tok) : Slim::Utils::Strings::string($tok);
 		{ value => $_, label => $label }
 	} @Plugins::AudioCD::Config::REPLAY_GAIN ];
+}
+
+sub album_folder_options {
+	my ($client) = @_;
+	return [ map {
+		my $tok = 'PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_' . uc $_;
+		my $label = $client ? Slim::Utils::Strings::clientString($client, $tok) : Slim::Utils::Strings::string($tok);
+		{ value => $_, label => $label }
+	} @Plugins::AudioCD::Config::ALBUM_FOLDER_NAME ];
 }
 
 # Known players by name; a saved player that is not connected now stays in the list (ID).
@@ -183,6 +197,7 @@ sub handler {
 	$params->{audiocdProfiles} = profile_options($client);
 	$params->{audiocdOnInsert} = on_insert_options($client);
 	$params->{audiocdReplayGain} = replay_gain_options($client);
+	$params->{audiocdAlbumFolder} = album_folder_options($client);
 	$params->{audiocdPlayers} = player_options($view{autoPlayPlayer});
 	$params->{audiocdRipsDefault} = Plugins::AudioCD::Config::default_rips_dir();
 	@{$params}{qw(audiocdOffsetPlaceholder audiocdOffsetNote)} = offset_note($prefs->get('driveOffsetAuto'), $client);
