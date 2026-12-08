@@ -67,11 +67,7 @@ is_deeply names(feed(undef)), [ 'PLUGIN_AUDIOCD_UI_NO_DISC', 'PLUGIN_AUDIOCD_UI_
 	is $d->{type}, 'playlist', 'the disc is a playlist item (Material: the header gets Play/Add)';
 	is $d->{line2}, 'PLUGIN_AUDIOCD_MENU_TRACKS(3)', 'subtitle: number of tracks';
 	is $d->{image}, "plugins/AudioCD/cover/cd.$id.jpg", 'disc cover via the plugin route';
-	is_deeply $d->{itemActions}{play}{command}, [ 'audiocd', 'play' ], 'Play of the disc goes via audiocd play (cache)';
-	is_deeply $d->{itemActions}{play}{fixedParams}, { track => 1 }, 'Play of the disc from the first track';
-	is_deeply $d->{itemActions}{items}{command}, [ 'browselibrary', 'items' ], 'opening the disc: browselibrary items';
-	is_deeply $d->{itemActions}{items}{fixedParams}, { mode => 'audiocd', item_id => '0' }, 'opening the disc: the first root item';
-	ok !exists $d->{itemActions}{add}, 'Add is the default (playlist add of all tracks of the item)';
+	ok !exists $d->{itemActions}, 'the disc has the default actions (Play/Add/Insert of all its tracks)';
 	ok !exists $d->{url}, 'the disc has no url (not added as one track)';
 
 	my @tr = @{ $d->{items} };
@@ -83,9 +79,7 @@ is_deeply names(feed(undef)), [ 'PLUGIN_AUDIOCD_UI_NO_DISC', 'PLUGIN_AUDIOCD_UI_
 	is $tr[1]{line2}, 'Pink Floyd', 'disc artist when the track has none';
 	is $tr[2]{line2}, 'Gilmour', 'track artist';
 	is $tr[0]{secs}, 199, 'duration';
-	my $pa = $tr[2]{itemActions}{play};
-	is_deeply $pa->{command}, [ 'audiocd', 'play' ], 'play of a track goes via audiocd play (cache)';
-	is_deeply $pa->{fixedParams}, { track => 4 }, 'play of a track carries its number';
+	ok !(grep { exists $_->{itemActions} } @tr), 'tracks have the default actions (Play/Add/Insert of that track only)';
 	is scalar(grep { ref $_->{url} } @it), 2, 'root actions (rip, eject) are links with an action';
 
 	is $it[1]{name}, 'PLUGIN_AUDIOCD_MENU_RIP(PLUGIN_AUDIOCD_UI_PROFILE_SECURE)', 'Rip (<profile>)';
