@@ -177,7 +177,8 @@ like($js, qr{/jsonrpc\.js}, 'JSON-RPC');
 like($js, qr/cmd\('load', 'force:1'\)/, 'Try again sends load force:1');
 like($js, qr/missing_tools \|\| \[\]\)\.length/, 'Rip is disabled when tools are missing');
 like($js, qr/e\.moved \? t\('UI_MOVED_TO'/, 'library label by e.moved');
-unlike($js, qr/run\(cmd\(/, 'run() gets a function, not a ready request');
+unlike($js, qr/\brun\(cmd\(/, 'run() gets a function, not a ready request');
+like($js, qr/name: e\.folder_name \? base : albumFolderName\(/, 'Move to library keeps a rip folder that already has the album folder name');
 like($js, qr/catch \(e\)/, 'localStorage u try/catch');
 
 # Pause/Resume/Stop for a CD playing on the chosen player; Rip offers to stop listening first

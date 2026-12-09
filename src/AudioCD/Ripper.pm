@@ -214,6 +214,8 @@ sub _add_history {
         artist  => $d->{artist},
         album   => $d->{album},
         (defined $d->{year} && length $d->{year} ? (year => $d->{year}) : ()),
+        # the rip folder already has the album folder name; Move to library keeps it
+        (defined $rec->{folder_name} && $rec->{folder_name} ne 'album' ? (folder_name => $rec->{folder_name}) : ()),
         profile => $rec->{profile},
         result  => $result,
         (defined $rec->{started} ? (started => $rec->{started}) : ()),
@@ -293,7 +295,7 @@ sub status {
     };
 }
 
-# enqueue(disc, toc, device, profile, flac_level, rips_dir, quiet_speed, offset, eject_after, cover_src)
+# enqueue(disc, toc, device, profile, flac_level, rips_dir, quiet_speed, offset, eject_after, cover_src, folder_name)
 #   -> ($job_id, undef) | (undef, { error => 'no_space', needed, free } | { error => 'bad_args'|'rips_dir'|'busy_disc', message })
 sub enqueue {
     my ($self, %a) = @_;
@@ -331,6 +333,7 @@ sub enqueue {
         offset      => $a{offset},
         eject_after => $a{eject_after},
         cover_src   => $a{cover_src},
+        folder_name => $a{folder_name},
         tmp         => "$rips/" . TMP_NAME . "/$id",
     };
     $self->_notify;
@@ -718,7 +721,7 @@ sub _collect {
     chmod 0644, map { "$stage/$_" } _glob_files($stage);
     chmod 0755, $stage;
 
-    my $base = Plugins::AudioCD::Naming::album_dir($rec->{rips_dir}, $disc);
+    my $base = Plugins::AudioCD::Naming::album_dir($rec->{rips_dir}, $disc, $rec->{folder_name});
     my $sub  = Plugins::AudioCD::Naming::disc_subdir($disc);
     $base .= "/$sub" if length $sub;
     my $dest   = Plugins::AudioCD::Naming::unique_dir($base, sub { -e _fs($_[0]) });

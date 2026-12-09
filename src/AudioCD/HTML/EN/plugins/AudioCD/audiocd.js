@@ -832,7 +832,7 @@
   function moveToLibrary(e) {
     var base = String(e.path || '').replace(/\/+$/, '').replace(/^.*\//, '').replace(/ \(\d+\)$/, '');    // without the " (2)" of a repeated rip
     window.FolderPicker.open({
-      prefix: 'audiocd', t: t, artist: e.artist || '', name: albumFolderName(CFG.albumFolderName, e.artist, e.year, base), start: CFG.libraryDir || '',
+      prefix: 'audiocd', t: t, artist: e.artist || '', name: e.folder_name ? base : albumFolderName(CFG.albumFolderName, e.artist, e.year, base), start: CFG.libraryDir || '',
       rpc: function (args) { return rpc('', args); },
       onPick: function (dir, name) {
         run(function () { return cmd('move', 'id:' + e.id, 'dir:' + dir, 'name:' + name); }, t('UI_MOVE_STARTED'));

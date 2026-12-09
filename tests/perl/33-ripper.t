@@ -174,6 +174,25 @@ sub mk {
     unlike($cue, qr/FILE "\d+\.flac"/, '12 tracks: no old names in the cue');
 }
 
+# ---- album folder name: the rip folder follows the setting, the history remembers it ----
+{
+    my $rips = fresh_rips();
+    @SPAWNS = ();
+    $AUTO = sub { write_rip($_[0]); $_[0]{on_exit}->(0) };
+    my $r = mk();
+    $r->enqueue(disc => mkdisc(year => '2007'), toc => $toc, rips_dir => $rips, folder_name => 'artist_year_album');
+    my $h = $r->history->[0];
+    is($h->{result}, 'ok', 'folder_name: rip succeeded') or diag $h->{message};
+    is($h->{path}, "$rips/Dvořák - (2007) Album", 'folder_name artist_year_album: one level, named');
+    ok(-d "$rips/Dvořák - (2007) Album", 'folder_name: folder exists');
+    is($h->{folder_name}, 'artist_year_album', 'folder_name kept in the history');
+
+    my $r2 = mk(); my $rips2 = fresh_rips();
+    $r2->enqueue(disc => mkdisc(), toc => $toc, rips_dir => $rips2, folder_name => 'album');
+    is($r2->history->[0]{path}, "$rips2/Dvořák/Album", 'folder_name album: artist/album');
+    ok(!exists $r2->history->[0]{folder_name}, 'folder_name album: not in the history');
+}
+
 # ---- clearing the history: entries and the history file, albums stay; keep keeps the chosen ones ----
 {
     my $rips = fresh_rips();
