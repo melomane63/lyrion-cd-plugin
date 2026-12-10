@@ -76,13 +76,29 @@ sub replaygain_argv {
 # Sets the read speed with `eject -x` before the rip. Some drives (ASUS SDRW-08U7M-U) report that
 # they cannot change speed, so cyanrip refuses -S, but they do slow down when asked. Arguments: eject
 # path, device, speed, reset (1 = back to full speed after the rip), count of the rip argv, rip argv.
-# The exit status is the rip's.
+# The exit status is the rip's. Right after the first cyanrip stopped some drives are not ready yet
+# (BU40N: eject -x gives an Input/output error, then cyanrip finds no medium), so eject -x is tried up
+# to 10 times, 1 s apart (AUDIOCD_SPEED_PAUSE changes the pause, for the tests), before the rip
+# starts. The speed line says how many tries it took, or the last error of eject.
 my $SPEED_WRAPPER = <<'PERL';
 $| = 1;
 my ($ej, $dev, $sp, $reset, $n) = splice(@ARGV, 0, 5);
 my @a = splice(@ARGV, 0, $n);
-my $ok = system($ej, '-x', $sp, $dev) == 0;
-print $ok ? "DriveSpeed: set\n" : "DriveSpeed: failed\n";
+my $pause = $ENV{AUDIOCD_SPEED_PAUSE} // 1;
+my ($ok, $err, $try) = (0, '', 0);
+while (++$try <= 10) {
+    my $pid = open(my $fh, '-|');
+    if (defined $pid && !$pid) { open STDERR, '>&', \*STDOUT; exec { $ej } $ej, '-x', $sp, $dev; print "exec $ej: $!\n"; exit 127 }
+    if (!defined $pid) { $err = "fork: $!"; last }
+    $err = do { local $/; <$fh> } // '';
+    close $fh;
+    if ($? == 0) { $ok = 1; last }
+    $err =~ s/\s+/ /g; $err =~ s/\A | \z//g;
+    $err = 'exit ' . ($? >> 8) unless length $err;
+    select(undef, undef, undef, $pause) if $try < 10;
+}
+$err = substr($err, 0, 200);
+print $ok ? ($try > 1 ? "DriveSpeed: set (after $try tries)\n" : "DriveSpeed: set\n") : "DriveSpeed: failed ($err)\n";
 system { $a[0] } @a;
 my $rc = $? == -1 ? 127 : ($? & 127) ? 128 + ($? & 127) : $? >> 8;
 system($ej, '-x', '0', $dev) if $ok && $reset;
@@ -529,8 +545,14 @@ sub _on_line {
     push @{ $rec->{tail} }, $line;
     shift @{ $rec->{tail} } while @{ $rec->{tail} } > 8;
 
-    if ($line =~ /\ADriveSpeed: (set|failed)\z/) {
+    if ($line =~ /\ADriveSpeed: (set|failed)(?: \((.*)\))?\z/) {
         $rec->{speed_set} = $1 eq 'set' ? 1 : 0;
+        if ($rec->{speed_set}) {
+            warn "Ripper: drive speed set with eject -x" . (defined $2 ? " ($2)" : '') . "\n";
+        }
+        else {
+            warn "Ripper: eject -x could not set the drive speed, the rip runs at full speed: " . ($2 // 'unknown error') . "\n";
+        }
         return;
     }
     if ($line =~ /\AReplayGain: (recomputing|done|metaflac failed)(?: \((.*)\))?\z/) {

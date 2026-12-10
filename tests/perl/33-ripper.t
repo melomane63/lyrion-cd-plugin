@@ -625,9 +625,19 @@ sub mk {
 
     # eject -x failed: the note stays
     @SPAWNS = ();
-    ($n, $speed_line) = (0, 'DriveSpeed: failed');
-    $r->enqueue(disc => mkdisc(album => 'S2'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, rips_dir => fresh_rips());
+    ($n, $speed_line) = (0, 'DriveSpeed: failed (eject: Input/output error)');
+    {
+        my @w;
+        local $SIG{__WARN__} = sub { push @w, $_[0] };
+        $r->enqueue(disc => mkdisc(album => 'S2'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, rips_dir => fresh_rips());
+        ok((grep { /could not set the drive speed.*Input\/output error/ } @w), 'eject -x failed: logged with the error');
+    }
     is($r->history->[0]{note}, 'no_speed', 'eject -x failed: note no_speed');
+
+    # set after a few tries: no note
+    ($n, $speed_line) = (0, 'DriveSpeed: set (after 3 tries)');
+    $r->enqueue(disc => mkdisc(album => 'S2b'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, rips_dir => fresh_rips());
+    ok(!defined $r->history->[0]{note}, 'eject -x set after 3 tries: no no_speed note');
 
     # eject after the rip (cyanrip -Q): no speed reset on the open tray
     @SPAWNS = ();
@@ -650,7 +660,11 @@ sub mk {
     my $log = "$d/ej.log";
     my $ej  = "$d/eject";
     open my $fh, '>', $ej or die;
-    print {$fh} "#!$^X\nopen my \$l, '>>', '$log' or die; print {\$l} join(' ', \@ARGV), \"\\n\"; exit(\$ENV{EJ_FAIL} ? 1 : 0);\n";
+    # EJ_FAIL: always fails; EJ_FAIL_N: fails that many times (counted in ej.n), then works
+    print {$fh} "#!$^X\nopen my \$l, '>>', '$log' or die; print {\$l} join(' ', \@ARGV), \"\\n\";\n"
+        . "my \$k = 0; if (open my \$c, '<', '$d/ej.n') { \$k = <\$c> }\n"
+        . "if (\$ENV{EJ_FAIL} || \$k < (\$ENV{EJ_FAIL_N} // 0)) { open my \$c, '>', '$d/ej.n'; print {\$c} \$k + 1; print STDERR \"eject: CD-ROM select speed command failed: Input/output error\\n\"; exit 1 }\n"
+        . "exit 0;\n";
     close $fh;
     chmod 0755, $ej;
     my $run = sub {
@@ -672,10 +686,21 @@ sub mk {
     is($rc, 4, 'speed wrapper: exit status of the rip');
     is(slurp($log), "-x 12 /dev/cdrom\n", 'speed wrapper: no reset when asked not to');
     unlink $log;
+    local $ENV{AUDIOCD_SPEED_PAUSE} = 0;
+    {
+        # the drive is not ready right after the first cyanrip: eject -x is tried again
+        local $ENV{EJ_FAIL_N} = 2;
+        ($rc, $text) = $run->(1, $^X, '-e', 'exit 0');
+        is($text, "DriveSpeed: set (after 3 tries)\n", 'speed wrapper: set on the third try');
+        is(slurp($log), "-x 12 /dev/cdrom\n" x 3 . "-x 0 /dev/cdrom\n", 'speed wrapper: three tries, then the reset after the rip');
+        unlink $log, "$d/ej.n";
+    }
     local $ENV{EJ_FAIL} = 1;
-    ($rc, $text) = $run->(1, $^X, '-e', 'exit 0');
-    like($text, qr/\ADriveSpeed: failed\n/, 'speed wrapper: eject failure reported');
-    is(slurp($log), "-x 12 /dev/cdrom\n", 'speed wrapper: no reset after a failed set');
+    ($rc, $text) = $run->(1, $^X, '-e', 'print "ripping\n"; exit 0');
+    is($text, "DriveSpeed: failed (eject: CD-ROM select speed command failed: Input/output error)\nripping\n",
+        'speed wrapper: eject failure reported with its error, then the rip runs');
+    is(slurp($log), "-x 12 /dev/cdrom\n" x 10, 'speed wrapper: 10 tries, no reset after a failed set');
+    unlink $log, "$d/ej.n";
     is(Plugins::AudioCD::Profiles::rip_speed('secure', undef), 8, 'rip_speed: profile speed');
     is(Plugins::AudioCD::Profiles::rip_speed('balanced', 12), 12, 'rip_speed: quiet speed wins');
     ok(!defined Plugins::AudioCD::Profiles::rip_speed('balanced', undef), 'rip_speed: no limit');
