@@ -1,12 +1,14 @@
 #!/bin/sh
 # Install cyanrip + dependencies on piCorePlayer
 # Usage: sh install-tcz-audioCd.sh   (run as user tc, without sudo)
+# cd /tmp && wget -O install-tcz-audioCd.sh https://raw.githubusercontent.com/melomane63/lyrion-cd-plugin/refs/heads/main/pcp-AudioCD-tcz/install-tcz-audioCd.sh && sh install-tcz-audioCd.sh
 
 BASE="https://raw.githubusercontent.com/melomane63/lyrion-cd-plugin/refs/heads/main/pcp-AudioCD-tcz"
 TCE="$(readlink -f /etc/sysconfig/tcedir)"
 OPT="$TCE/optional"
 EXTS="libcdio libcdio-paranoia libmusicbrainz cyanrip"
 OFFICIAL="util-linux"
+KMOD="cdrom-$(uname -r)"
 
 cd "$OPT" || { echo "Folder $OPT not found"; exit 1; }
 
@@ -15,6 +17,10 @@ for o in $OFFICIAL; do
   echo "Installing official extension: $o"
   tce-load -wi "$o"
 done
+
+# 0b. Install the kernel module extension matching the running kernel
+echo "Installing kernel module extension: $KMOD"
+tce-load -wi "$KMOD.tcz"
 
 # 1. Download the files
 for e in $EXTS; do
@@ -40,8 +46,8 @@ for e in $EXTS; do
   tce-load -i "$e.tcz"
 done
 
-# 4. Load at boot (cyanrip pulls its own dependencies, including flac)
-for e in cyanrip $OFFICIAL; do
+# 4. Load at boot
+for e in cyanrip $OFFICIAL $KMOD; do
   grep -qx "$e.tcz" "$TCE/onboot.lst" || echo "$e.tcz" >> "$TCE/onboot.lst"
 done
 
@@ -57,3 +63,8 @@ for bin in cyanrip flac eject; do
     echo "$bin not found, check the messages above."
   fi
 done
+if lsmod | grep -q "^cdrom"; then
+  echo "cdrom module loaded"
+else
+  echo "cdrom module not loaded, check the messages above."
+fi
