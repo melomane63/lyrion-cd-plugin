@@ -218,7 +218,7 @@ like($js, qr/'--background-color'/, 'JS reads Material colors (--background-colo
 like($js, qr/'--primary-color'/, 'JS reads the Material accent (--primary-color)');
 like($js, qr/window\.parent/, 'JS detects the Material iframe');
 like($js, qr/stopImmediatePropagation\(\)/, 'a Settings click does not reach the Material handler');
-like($js, qr/closest\('#settings-link'\)[\s\S]*?\}, true\);/, 'Settings: capture listener na document-u');
+like($js, qr/closest\('#settings-link'\)[\s\S]*?\}, true\);/, 'Settings: capture listener on the document');
 like($js, qr/\^\[0-9a-f\]\{2\}\(:\[0-9a-f\]\{2\}\)\{5\}\$\/i/, '?player= is validated (MAC)');
 ok(index($js, '/^[\w.:-]{1,64}$/.test(v)') >= 0, '?player= is validated (safe id)');
 is(Plugins::AudioCD::Url::cover_url($id), "plugins/AudioCD/cover/cd.$id.jpg", 'Url::cover_url');
@@ -226,7 +226,9 @@ for my $f (qw(ProtocolHandler Menu)) {
 	like(slurp("$dir/$f.pm"), qr/Plugins::AudioCD::Url::cover_url/, "$f uses Url::cover_url");
 	unlike(slurp("$dir/$f.pm"), qr{AudioCD/cover/}, "$f does not build the cover URL by hand");
 }
-like($js, qr/window\.open\(.*'_blank', 'noopener'\)/, 'Settings u Material-u: window.open(_blank, noopener)');
+like($js, qr/window\.open\(.*'_blank', 'noopener'\)/, 'Settings in Material without openServerSettings: window.open(_blank, noopener)');
+like($js, qr{window\.parent\.openServerSettings\(undefined, 0, MATERIAL_SETTINGS\)}, 'Settings in Material: Material settings dialog (has Apply)');
+like($js, qr{MATERIAL_SETTINGS = '/material/plugins/AudioCD/settings/basic\.html'}, 'Settings: Material path of the plugin page');
 like($page, qr/id="settings-link"[^>]*target="_blank"[^>]*rel="noopener"/, 'Settings link: target=_blank rel=noopener');
 like($css, qr/\.embedded/, 'CSS has a look for the Material iframe');
 like($css, qr/\.player-pick\[hidden\]|fixed-player/, 'CSS: hidden player choice');

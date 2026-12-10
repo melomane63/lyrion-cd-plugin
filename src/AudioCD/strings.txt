@@ -275,8 +275,8 @@ PLUGIN_AUDIOCD_UI_MOVED_TO
 	SR	U biblioteci: {0}
 
 PLUGIN_AUDIOCD_UI_MOVE_STARTED
-	EN	Move started.
-	SR	Premeštanje je počelo.
+	EN	Move started. The album shows up in the library when Lyrion has finished scanning; with some plugins (for example Music & Artist Information) that can take several minutes.
+	SR	Premeštanje je počelo. Album se pojavljuje u biblioteci kad Lyrion završi skeniranje; uz neke plugine (na primer Music & Artist Information) to može da potraje nekoliko minuta.
 
 PLUGIN_AUDIOCD_UI_DURATION
 	EN	Took {0}
@@ -715,8 +715,8 @@ PLUGIN_AUDIOCD_SET_ALBUM_FOLDER
 	SR	Ime foldera albuma
 
 PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_DESC
-	EN	The album folder name suggested in "Move to library". You can still change it in the dialog. When the year is not known (or the rip is from an older version), it is left out.
-	SR	Ime foldera albuma koje se predlaže u „Premesti u biblioteku”. U dijalogu i dalje može da se promeni. Kad godina nije poznata (ili je rip iz starije verzije), izostavlja se.
+	EN	The album folder name for the rip, also suggested in "Move to library" (you can still change it in the dialog). With the artist in the name the rip is one folder, without an artist folder above it. When the year is not known, it is left out.
+	SR	Ime foldera albuma za rip, predlaže se i u „Premesti u biblioteku” (u dijalogu i dalje može da se promeni). Kad ime sadrži izvođača, rip je jedan folder, bez foldera izvođača iznad. Kad godina nije poznata, izostavlja se.
 
 PLUGIN_AUDIOCD_SET_ALBUM_FOLDER_ALBUM
 	EN	Album

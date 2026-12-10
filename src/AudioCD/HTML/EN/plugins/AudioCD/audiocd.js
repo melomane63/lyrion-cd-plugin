@@ -76,6 +76,8 @@
   })();
 
   // Parent document (same origin) or null when we are not in an iframe or have no access.
+  var MATERIAL_SETTINGS = '/material/plugins/AudioCD/settings/basic.html';
+
   function parentDoc() {
     try {
       if (window.parent && window.parent !== window && window.parent.document) return window.parent.document;
@@ -978,15 +980,23 @@
       $('player').closest('.player-pick').hidden = true;
       renderPlayers();
     }
-    // Settings: only a new tab. Material catches clicks on links in the iframe and sends the iframe to them,
-    // so in the iframe we stop the click before its handler and open the tab ourselves.
-    // We catch in the capture phase on the document, so Material's handler cannot get there first regardless of order.
+    // Settings: in Material, Material's own settings dialog for the plugin (it has Apply); the bare page in a new
+    // tab has no Apply button. Material catches clicks on links in the iframe and sends the iframe to them,
+    // so in the iframe we stop the click before its handler (capture phase on the document, so Material's handler
+    // cannot get there first). Without openServerSettings (older Material) the page opens in a new tab.
     document.addEventListener('click', function (ev) {
       var a = ev.target && ev.target.closest ? ev.target.closest('#settings-link') : null;
       if (!a || !parentDoc()) return;    // classic web UI: a plain link (target=_blank)
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      window.open(a.href, '_blank', 'noopener');
+      var opened = false;
+      try {
+        if (typeof window.parent.openServerSettings === 'function') {
+          window.parent.openServerSettings(undefined, 0, MATERIAL_SETTINGS);
+          opened = true;
+        }
+      } catch (e) { /* another origin */ }
+      if (!opened) window.open(a.href, '_blank', 'noopener');
     }, true);
     $('player').addEventListener('change', function () {
       if (!FIXED_PLAYER) store(PLAYER_KEY, $('player').value);
