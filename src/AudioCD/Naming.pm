@@ -69,10 +69,33 @@ sub _fit {
     return $s eq '' ? 'Unknown' : $s;
 }
 
+# album_folder_name(mode, artist, year, album): the same rule as albumFolderName() in audiocd.js.
+# A missing artist or year is left out; an unknown mode gives the album alone.
+sub album_folder_name {
+    my ($mode, $artist, $year, $album) = @_;
+    $mode  = 'album' unless defined $mode;
+    $album = '' unless defined $album;
+    my $a = defined $artist ? $artist : '';
+    $a =~ s/\A\s+|\s+\z//g;
+    my ($y) = (defined $year ? $year : '') =~ /\b(\d{4})\b/;
+    $y = '' unless defined $y;
+    return "$a - $album" if $mode eq 'artist_album' && length $a;
+    return "$a - " . (length $y ? "($y) " : '') . $album if $mode eq 'artist_year_album' && length $a;
+    return "($y) $album" if $mode eq 'artist_year_album' && length $y;
+    return "$y - $album" if $mode eq 'year_album' && length $y;
+    return $album;
+}
+
+# album_dir(root, disc, mode): <root>/<artist>/<album folder name>, or one level <root>/<name>
+# when the name already holds the artist (artist_album, artist_year_album). Idea and first patch: melomane13.
 sub album_dir {
-    my ($root, $disc) = @_;
+    my ($root, $disc, $mode) = @_;
     my $artist = $disc->{compilation} ? 'Various Artists' : $disc->{artist};
-    return join('/', $root, sanitize($artist), sanitize($disc->{album}));
+    my $name = album_folder_name($mode, $artist, $disc->{year}, $disc->{album});
+    my $has_artist = defined $mode && ($mode eq 'artist_album' || $mode eq 'artist_year_album')
+        && defined $artist && $artist =~ /\S/;
+    return join('/', $root, sanitize($name)) if $has_artist;
+    return join('/', $root, sanitize($artist), sanitize($name));
 }
 
 # The whole file name (with "NN - " and ".flac") fits in MAX_BYTES bytes.

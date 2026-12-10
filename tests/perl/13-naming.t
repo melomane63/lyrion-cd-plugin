@@ -44,6 +44,26 @@ is($N->can('album_dir')->('/r', { artist => 'A', album => 'B', compilation => 0,
 is($N->can('album_dir')->('/r', { artist => 'A', album => 'B', compilation => 1, disc_total => 1 }),
     '/r/Various Artists/B', 'album_dir compilation');
 
+my $af = $N->can('album_folder_name');
+is($af->('album', 'A', '2007', 'B'), 'B', 'album_folder_name album');
+is($af->('artist_album', ' A ', '2007', 'B'), 'A - B', 'album_folder_name artist_album (artist trimmed)');
+is($af->('artist_year_album', 'A', '2007-03-01', 'B'), 'A - (2007) B', 'album_folder_name artist_year_album');
+is($af->('artist_year_album', 'A', '', 'B'), 'A - B', 'artist_year_album without a year');
+is($af->('artist_year_album', '', '2007', 'B'), '(2007) B', 'artist_year_album without an artist');
+is($af->('year_album', 'A', '2007', 'B'), '2007 - B', 'album_folder_name year_album');
+is($af->('year_album', 'A', undef, 'B'), 'B', 'year_album without a year');
+is($af->(undef, 'A', '2007', 'B'), 'B', 'no mode: album');
+is($af->('bogus', 'A', '2007', 'B'), 'B', 'unknown mode: album');
+my $ad = $N->can('album_dir');
+my %d = (artist => 'A', album => 'B', year => '2007', compilation => 0, disc_total => 1);
+is($ad->('/r', {%d}, 'album'), '/r/A/B', 'album_dir mode album');
+is($ad->('/r', {%d}, 'artist_album'), '/r/A - B', 'album_dir artist_album: one level');
+is($ad->('/r', {%d}, 'artist_year_album'), '/r/A - (2007) B', 'album_dir artist_year_album: one level');
+is($ad->('/r', {%d}, 'year_album'), '/r/A/2007 - B', 'album_dir year_album: under the artist');
+is($ad->('/r', {%d, compilation => 1}, 'artist_album'), '/r/Various Artists - B', 'album_dir compilation artist_album');
+is($ad->('/r', {%d, artist => 'AC/DC'}, 'artist_album'), '/r/AC-DC - B', 'album_dir: slash in the artist sanitized');
+is($ad->('/r', {%d, artist => ''}, 'artist_album'), '/r/Unknown/B', 'album_dir: no artist, two levels');
+
 is($N->can('track_file')->({ artist => 'A', compilation => 0 }, { n => 3, title => 'Title' }),
     '03 - Title.flac', 'track_file');
 is($N->can('track_file')->({ artist => 'A', compilation => 1 }, { n => 3, title => 'Title', artist => 'Artiste Émile' }),

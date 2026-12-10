@@ -740,6 +740,10 @@ sub loaded {
 	is(scalar @{ $w->{ripper}{enq} }, 1, 'autoRip: rip after the lookup');
 	is($w->{ripper}{enq}[0]{profile}, 'secure', 'autoRip: profile autoRipProfile');
 
+	is($w->{ripper}{enq}[0]{folder_name}, 'album', 'autoRip: folder_name default album');
+	$w = loaded(prefs => { onInsert => 'rip', albumFolderName => 'artist_album' });
+	is($w->{ripper}{enq}[0]{folder_name}, 'artist_album', 'autoRip: folder_name from albumFolderName');
+
 	$w = world(prefs => { onInsert => 'rip' });
 	$w->{ripper}{history} = [ { id => 'old', discid => $ID, result => 'ok' } ];
 	$w->{state}->on_load;

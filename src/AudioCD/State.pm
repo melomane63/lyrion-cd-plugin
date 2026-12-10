@@ -797,6 +797,7 @@ sub request_rip {
 		offset      => $offset,
 		eject_after => $eject,
 		cover_src   => $self->_cover_file,
+		folder_name => $self->_pref('albumFolderName') || 'album',
 	);
 	return (undef, $err || { error => 'rip_failed' }) unless defined $id;
 	$self->{rip_dirs}{$dir} = 1;

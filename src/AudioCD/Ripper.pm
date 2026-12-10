@@ -73,6 +73,44 @@ sub replaygain_argv {
     return ($^X, '-e', $RG_WRAPPER, $metaflac, scalar(@rip), @rip);
 }
 
+# Sets the read speed with `eject -x` before the rip. Some drives (ASUS SDRW-08U7M-U) report that
+# they cannot change speed, so cyanrip refuses -S, but they do slow down when asked. Arguments: eject
+# path, device, speed, reset (1 = back to full speed after the rip), count of the rip argv, rip argv.
+# The exit status is the rip's. Right after the first cyanrip stopped some drives are not ready yet
+# (BU40N: eject -x gives an Input/output error, then cyanrip finds no medium), so eject -x is tried up
+# to 10 times, 1 s apart (AUDIOCD_SPEED_PAUSE changes the pause, for the tests), before the rip
+# starts. The speed line says how many tries it took, or the last error of eject.
+my $SPEED_WRAPPER = <<'PERL';
+$| = 1;
+my ($ej, $dev, $sp, $reset, $n) = splice(@ARGV, 0, 5);
+my @a = splice(@ARGV, 0, $n);
+my $pause = $ENV{AUDIOCD_SPEED_PAUSE} // 1;
+my ($ok, $err, $try) = (0, '', 0);
+while (++$try <= 10) {
+    my $pid = open(my $fh, '-|');
+    if (defined $pid && !$pid) { open STDERR, '>&', \*STDOUT; exec { $ej } $ej, '-x', $sp, $dev; print "exec $ej: $!\n"; exit 127 }
+    if (!defined $pid) { $err = "fork: $!"; last }
+    $err = do { local $/; <$fh> } // '';
+    close $fh;
+    if ($? == 0) { $ok = 1; last }
+    $err =~ s/\s+/ /g; $err =~ s/\A | \z//g;
+    $err = 'exit ' . ($? >> 8) unless length $err;
+    select(undef, undef, undef, $pause) if $try < 10;
+}
+$err = substr($err, 0, 200);
+print $ok ? ($try > 1 ? "DriveSpeed: set (after $try tries)\n" : "DriveSpeed: set\n") : "DriveSpeed: failed ($err)\n";
+system { $a[0] } @a;
+my $rc = $? == -1 ? 127 : ($? & 127) ? 128 + ($? & 127) : $? >> 8;
+system($ej, '-x', '0', $dev) if $ok && $reset;
+exit $rc;
+PERL
+
+# speed_argv($eject, $device, $speed, $reset, @rip_argv) -> argv that sets the drive speed, then runs the rip
+sub speed_argv {
+    my ($eject, $device, $speed, $reset, @rip) = @_;
+    return ($^X, '-e', $SPEED_WRAPPER, $eject, $device, $speed, $reset ? 1 : 0, scalar(@rip), @rip);
+}
+
 sub _fs { Plugins::AudioCD::Naming::fs_bytes($_[0]) }
 
 # ---------- helper functions ----------
@@ -122,7 +160,12 @@ sub new {
         on_change    => $a{on_change},
         cyanrip      => $a{cyanrip} || Plugins::AudioCD::Tools::find('cyanrip') || 'cyanrip',
         metaflac     => $a{metaflac},    # path; undef = no metaflac on the system
+        eject        => $a{eject},       # path; set the speed with eject -x when cyanrip refuses -S; undef = no fallback
         replaygain   => $a{replaygain},  # sub -> metaflac | cyanrip | none (live pref); undef = 'metaflac'
+        # drives that refused -S before: sub($device) -> true; on_no_speed_drive: sub($device), called when
+        # cyanrip refuses -S, so the next rip on that drive sets the speed with eject -x from the start
+        no_speed_drive    => $a{no_speed_drive},
+        on_no_speed_drive => $a{on_no_speed_drive},
         now          => $a{now} || sub { time },
         current      => undef,
         queue        => [],
@@ -174,12 +217,13 @@ sub _notify {
     return;
 }
 
-# note: 'no_speed' (rip repeated without -S; also applies when the retry gives up in _start),
+# note: 'no_speed' (rip repeated without a speed limit: cyanrip refused -S and eject -x was not there
+# or failed; also applies when the retry gives up in _start),
 # 'check_offset' (all tracks AccurateRip mismatch, and the disc is in the database); several notes: comma separated.
 sub _add_history {
     my ($self, $rec, $result, %extra) = @_;
     my $d = $rec->{disc};
-    my @notes = (($rec->{no_speed} ? 'no_speed' : ()), (($rec->{replaygain} // '') eq 'failed' ? 'replaygain_failed' : ()),
+    my @notes = (($rec->{no_speed} && !$rec->{speed_set} ? 'no_speed' : ()), (($rec->{replaygain} // '') eq 'failed' ? 'replaygain_failed' : ()),
         (defined $extra{note} ? $extra{note} : ()));
     delete $extra{note};
     $extra{note} = join ',', @notes if @notes;
@@ -189,6 +233,9 @@ sub _add_history {
         discid  => $d->{discid},
         artist  => $d->{artist},
         album   => $d->{album},
+        (defined $d->{year} && length $d->{year} ? (year => $d->{year}) : ()),
+        # the rip folder already has the album folder name; Move to library keeps it
+        (defined $rec->{folder_name} && $rec->{folder_name} ne 'album' ? (folder_name => $rec->{folder_name}) : ()),
         profile => $rec->{profile},
         result  => $result,
         (defined $rec->{started} ? (started => $rec->{started}) : ()),
@@ -268,7 +315,7 @@ sub status {
     };
 }
 
-# enqueue(disc, toc, device, profile, flac_level, rips_dir, quiet_speed, offset, eject_after, cover_src)
+# enqueue(disc, toc, device, profile, flac_level, rips_dir, quiet_speed, offset, eject_after, cover_src, folder_name)
 #   -> ($job_id, undef) | (undef, { error => 'no_space', needed, free } | { error => 'bad_args'|'rips_dir'|'busy_disc', message })
 sub enqueue {
     my ($self, %a) = @_;
@@ -294,7 +341,13 @@ sub enqueue {
         if defined $free && $free < $needed;
 
     my $id = sprintf('rip-%d-%d', $self->{now}->(), ++$SEQ);
+    # a drive that refused -S before: no first cyanrip with -S (on some drives, BU40N on piCorePlayer, the disc
+    # was out after it), the speed is set with eject -x before the rip right away
+    my $known = defined $a{device} && $self->{no_speed_drive}
+        && defined Plugins::AudioCD::Profiles::rip_speed($a{profile} // 'balanced', $a{quiet_speed})
+        && eval { $self->{no_speed_drive}->($a{device}) } ? 1 : 0;
     push @{ $self->{queue} }, {
+        ($known ? (no_speed => 1) : ()),
         id          => $id,
         disc        => $disc,
         toc         => $a{toc},
@@ -306,6 +359,7 @@ sub enqueue {
         offset      => $a{offset},
         eject_after => $a{eject_after},
         cover_src   => $a{cover_src},
+        folder_name => $a{folder_name},
         tmp         => "$rips/" . TMP_NAME . "/$id",
     };
     $self->_notify;
@@ -373,7 +427,7 @@ sub _write_marker {
     eval {
         open my $fh, '>:raw', $f or die "open: $!\n";
         print {$fh} JSON::PP->new->utf8->canonical->encode({
-            id => $rec->{id}, discid => $d->{discid}, artist => $d->{artist}, album => $d->{album},
+            id => $rec->{id}, discid => $d->{discid}, artist => $d->{artist}, album => $d->{album}, year => $d->{year},
             profile => $rec->{profile}, started => $rec->{started} // $self->{now}->(),
         }) or die "write: $!\n";
         close $fh or die "close: $!\n";
@@ -398,7 +452,7 @@ sub recover_interrupted {
             next unless ref $m eq 'HASH' && defined $m->{id};
             next if grep { defined $_->{id} && $_->{id} eq $m->{id} } @{ $self->{history} };
             $self->_add_history({ id => $m->{id}, profile => $m->{profile},
-                disc => { discid => $m->{discid}, artist => $m->{artist}, album => $m->{album} } },
+                disc => { discid => $m->{discid}, artist => $m->{artist}, album => $m->{album}, year => $m->{year} } },
                 'error', message => 'interrupted', started => $m->{started});
         }
     }
@@ -462,6 +516,10 @@ sub _start {
         my ($k, $wrap) = replaygain_plan($self->_replaygain_mode, $self->{metaflac});
         push @c, '-K' if $k;
         @c = replaygain_argv($self->{metaflac}, @c) if $wrap;
+        # cyanrip refused -S (the drive says it cannot change speed): set it with eject -x instead
+        my $speed = Plugins::AudioCD::Profiles::rip_speed($rec->{profile}, $rec->{quiet_speed});
+        @c = speed_argv($self->{eject}, $rec->{device}, $speed, !$rec->{eject_after}, @c)
+            if $rec->{no_speed} && defined $speed && defined $self->{eject} && length $self->{eject} && defined $rec->{device};
         [@c];
     };
     unless ($argv) {
@@ -497,6 +555,16 @@ sub _on_line {
     push @{ $rec->{tail} }, $line;
     shift @{ $rec->{tail} } while @{ $rec->{tail} } > 8;
 
+    if ($line =~ /\ADriveSpeed: (set|failed)(?: \((.*)\))?\z/) {
+        $rec->{speed_set} = $1 eq 'set' ? 1 : 0;
+        if ($rec->{speed_set}) {
+            warn "Ripper: drive speed set with eject -x" . (defined $2 ? " ($2)" : '') . "\n";
+        }
+        else {
+            warn "Ripper: eject -x could not set the drive speed, the rip runs at full speed: " . ($2 // 'unknown error') . "\n";
+        }
+        return;
+    }
     if ($line =~ /\AReplayGain: (recomputing|done|metaflac failed)(?: \((.*)\))?\z/) {
         $rec->{replaygain} = $1 eq 'recomputing' ? 'running' : $1 eq 'done' ? 'ok' : 'failed';
         if ($rec->{replaygain} eq 'running') {
@@ -556,6 +624,9 @@ sub _on_exit {
     elsif ($status != 0 && !$rec->{no_speed} && grep { /does not support changing speeds/i } @{ $rec->{tail} }) {
         # some USB drives do not change speed so cyanrip stops at -S: repeat the same rip without -S
         $rec->{no_speed} = 1;
+        if (defined $rec->{device} && $self->{on_no_speed_drive}) {
+            eval { $self->{on_no_speed_drive}->($rec->{device}); 1 } or warn "Ripper on_no_speed_drive: $@";
+        }
         $self->{current} = undef;
         $rec->{job}      = undef;
         $self->_remove_tmp($rec);
@@ -685,7 +756,7 @@ sub _collect {
     chmod 0644, map { "$stage/$_" } _glob_files($stage);
     chmod 0755, $stage;
 
-    my $base = Plugins::AudioCD::Naming::album_dir($rec->{rips_dir}, $disc);
+    my $base = Plugins::AudioCD::Naming::album_dir($rec->{rips_dir}, $disc, $rec->{folder_name});
     my $sub  = Plugins::AudioCD::Naming::disc_subdir($disc);
     $base .= "/$sub" if length $sub;
     my $dest   = Plugins::AudioCD::Naming::unique_dir($base, sub { -e _fs($_[0]) });

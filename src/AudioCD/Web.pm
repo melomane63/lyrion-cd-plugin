@@ -131,6 +131,7 @@ sub init {
 				profile       => $prefs->get('profile') // 'balanced',
 				ejectAfterRip => $prefs->get('ejectAfterRip') ? 1 : 0,
 				libraryDir    => $prefs->get('libraryDir') // '',
+				albumFolderName => $prefs->get('albumFolderName') || 'album',
 			},
 		});
 		$params->{audiocdStamp} = _stamp();

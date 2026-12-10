@@ -177,7 +177,8 @@ like($js, qr{/jsonrpc\.js}, 'JSON-RPC');
 like($js, qr/cmd\('load', 'force:1'\)/, 'Try again sends load force:1');
 like($js, qr/missing_tools \|\| \[\]\)\.length/, 'Rip is disabled when tools are missing');
 like($js, qr/e\.moved \? t\('UI_MOVED_TO'/, 'library label by e.moved');
-unlike($js, qr/run\(cmd\(/, 'run() gets a function, not a ready request');
+unlike($js, qr/\brun\(cmd\(/, 'run() gets a function, not a ready request');
+like($js, qr/name: e\.folder_name \? base : albumFolderName\(/, 'Move to library keeps a rip folder that already has the album folder name');
 like($js, qr/catch \(e\)/, 'localStorage u try/catch');
 
 # Pause/Resume/Stop for a CD playing on the chosen player; Rip offers to stop listening first
@@ -217,7 +218,7 @@ like($js, qr/'--background-color'/, 'JS reads Material colors (--background-colo
 like($js, qr/'--primary-color'/, 'JS reads the Material accent (--primary-color)');
 like($js, qr/window\.parent/, 'JS detects the Material iframe');
 like($js, qr/stopImmediatePropagation\(\)/, 'a Settings click does not reach the Material handler');
-like($js, qr/closest\('#settings-link'\)[\s\S]*?\}, true\);/, 'Settings: capture listener na document-u');
+like($js, qr/closest\('#settings-link'\)[\s\S]*?\}, true\);/, 'Settings: capture listener on the document');
 like($js, qr/\^\[0-9a-f\]\{2\}\(:\[0-9a-f\]\{2\}\)\{5\}\$\/i/, '?player= is validated (MAC)');
 ok(index($js, '/^[\w.:-]{1,64}$/.test(v)') >= 0, '?player= is validated (safe id)');
 is(Plugins::AudioCD::Url::cover_url($id), "plugins/AudioCD/cover/cd.$id.jpg", 'Url::cover_url');
@@ -225,7 +226,9 @@ for my $f (qw(ProtocolHandler Menu)) {
 	like(slurp("$dir/$f.pm"), qr/Plugins::AudioCD::Url::cover_url/, "$f uses Url::cover_url");
 	unlike(slurp("$dir/$f.pm"), qr{AudioCD/cover/}, "$f does not build the cover URL by hand");
 }
-like($js, qr/window\.open\(.*'_blank', 'noopener'\)/, 'Settings u Material-u: window.open(_blank, noopener)');
+like($js, qr/window\.open\(.*'_blank', 'noopener'\)/, 'Settings in Material without openServerSettings: window.open(_blank, noopener)');
+like($js, qr{window\.parent\.openServerSettings\(undefined, 0, MATERIAL_SETTINGS\)}, 'Settings in Material: Material settings dialog (has Apply)');
+like($js, qr{MATERIAL_SETTINGS = '/material/plugins/AudioCD/settings/basic\.html'}, 'Settings: Material path of the plugin page');
 like($page, qr/id="settings-link"[^>]*target="_blank"[^>]*rel="noopener"/, 'Settings link: target=_blank rel=noopener');
 like($css, qr/\.embedded/, 'CSS has a look for the Material iframe');
 like($css, qr/\.player-pick\[hidden\]|fixed-player/, 'CSS: hidden player choice');
@@ -270,6 +273,8 @@ unlike($js, qr/innerHTML/, 'JS without innerHTML');
 		$run->('rg_cyanrip', replayGain => 'cyanrip');
 		$run->('rg_none', replayGain => 'none');
 		$run->('rg_bad', replayGain => 'x');
+		$run->('af_artist_year', albumFolderName => 'artist_year_album');
+		$run->('af_bad', albumFolderName => 'x');
 		$run->('ins_bad', onInsert => 'x');
 		$run->('ins_noplayer', autoPlayPlayer => '');
 		$run->('ins_rip', onInsert => 'rip', autoPlayPlayer => '');
@@ -302,6 +307,9 @@ unlike($js, qr/innerHTML/, 'JS without innerHTML');
 	is($r->{rg_cyanrip}{clean}{replayGain}, 'cyanrip', 'replayGain cyanrip is saved');
 	is($r->{rg_none}{clean}{replayGain}, 'none', 'replayGain none is saved');
 	ok($err->('rg_bad')->{replayGain}, 'replayGain: an unknown value is refused');
+	is($r->{ok}{clean}{albumFolderName}, 'album', 'albumFolderName not sent = album');
+	is($r->{af_artist_year}{clean}{albumFolderName}, 'artist_year_album', 'albumFolderName is saved');
+	ok($err->('af_bad')->{albumFolderName}, 'albumFolderName: an unknown value is refused');
 	ok($err->('ins_bad')->{onInsert}, 'onInsert: an unknown value is refused');
 	ok($err->('ins_noplayer')->{autoPlayPlayer}, 'play without a player is refused');
 	is_deeply($err->('ins_rip'), {}, 'rip without a player is ok');

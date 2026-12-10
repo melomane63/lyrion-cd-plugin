@@ -68,11 +68,6 @@ sub _action {
 	};
 }
 
-sub _play_action {
-	my ($n) = @_;
-	return { play => { command => [ 'audiocd', 'play' ], fixedParams => { track => $n } } };
-}
-
 # feed($client, $cb, $args, $snapshot, \%opts): XMLBrowser OPML.
 #   opts: string => sub($token, @args), run => sub($client, \@cmd) -> ($ok, $err), profile => rip profile name
 sub feed {
@@ -115,7 +110,6 @@ sub feed {
 			type        => 'audio',
 			url         => "audiocd://$discid/$n",
 			image       => $image,
-			itemActions => _play_action($n),
 		);
 		$it{line2} = $artist if defined $artist && length $artist;
 		$it{secs}  = $t->{length} if defined $t->{length};
@@ -128,9 +122,11 @@ sub feed {
 
 	my @items;
 	if (@audio) {
-		# The disc is one item of type playlist: the Material header of the opened disc gets Play/Add from
-		# its actions (a.current.actions.play), so Play goes via "audiocd play track:1" (whole disc,
-		# cache), and Add is the default "browselibrary playlist add" of the whole item (all audiocd:// tracks).
+		# The disc is one item of type playlist and the tracks are plain audio items, all with the default
+		# XMLBrowser actions (browselibrary playlist play/add/insert item_id:...): Play/Add in the header act on
+		# the whole disc, on a track only on that track. No own itemActions: with only 'play' defined,
+		# Material ran it for the track menu (playControl) and the header Add did nothing.
+		# The cache starts when an audiocd:// track is played (ProtocolHandler -> State::request_cache).
 		my $sub = _tr(\%o, 'PLUGIN_AUDIOCD_MENU_TRACKS', scalar @audio);
 		$sub = "$disc->{year} · $sub" if defined $disc->{year} && length $disc->{year};
 		push @items, {
@@ -139,10 +135,6 @@ sub feed {
 			type        => 'playlist',
 			image       => $image,
 			items       => \@tracks,
-			itemActions => {
-				items => { command => [ 'browselibrary', 'items' ], fixedParams => { mode => 'audiocd', item_id => '0' } },
-				%{ _play_action($audio[0]) },
-			},
 		};
 	}
 	push @items, _action(\%o, _tr(\%o, 'PLUGIN_AUDIOCD_MENU_RIP', _tr_or(\%o, $o{profile}, 'PLUGIN_AUDIOCD_UI_PROFILE_' . uc($o{profile}))),

@@ -25,6 +25,7 @@ our %DEFAULTS = (
 	autoPlayPlayer       => '',        # player ID for onInsert = play
 	autoRipProfile       => 'balanced',
 	ejectAfterRip        => 0,
+	albumFolderName      => 'album',    # album | artist_album | artist_year_album | year_album (Move to library)
 	replayGain           => 'metaflac',    # metaflac | cyanrip | none (who writes ReplayGain tags on a rip)
 	notify               => 1,
 	polling              => 1,
@@ -38,6 +39,7 @@ our %DEFAULTS = (
 
 our @ON_INSERT = qw(none play rip);
 our @REPLAY_GAIN = qw(metaflac cyanrip none);
+our @ALBUM_FOLDER_NAME = qw(album artist_album artist_year_album year_album);
 
 # Old autoRip setting (up to 1.4.0) -> onInsert; called before prefs->init.
 # migrate_on_insert($onInsert, $autoRip) -> value to write, or undef (nothing to carry over)
