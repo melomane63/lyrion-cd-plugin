@@ -162,6 +162,10 @@ sub new {
         metaflac     => $a{metaflac},    # path; undef = no metaflac on the system
         eject        => $a{eject},       # path; set the speed with eject -x when cyanrip refuses -S; undef = no fallback
         replaygain   => $a{replaygain},  # sub -> metaflac | cyanrip | none (live pref); undef = 'metaflac'
+        # drives that refused -S before: sub($device) -> true; on_no_speed_drive: sub($device), called when
+        # cyanrip refuses -S, so the next rip on that drive sets the speed with eject -x from the start
+        no_speed_drive    => $a{no_speed_drive},
+        on_no_speed_drive => $a{on_no_speed_drive},
         now          => $a{now} || sub { time },
         current      => undef,
         queue        => [],
@@ -337,7 +341,13 @@ sub enqueue {
         if defined $free && $free < $needed;
 
     my $id = sprintf('rip-%d-%d', $self->{now}->(), ++$SEQ);
+    # a drive that refused -S before: no first cyanrip with -S (on some drives, BU40N on piCorePlayer, the disc
+    # was out after it), the speed is set with eject -x before the rip right away
+    my $known = defined $a{device} && $self->{no_speed_drive}
+        && defined Plugins::AudioCD::Profiles::rip_speed($a{profile} // 'balanced', $a{quiet_speed})
+        && eval { $self->{no_speed_drive}->($a{device}) } ? 1 : 0;
     push @{ $self->{queue} }, {
+        ($known ? (no_speed => 1) : ()),
         id          => $id,
         disc        => $disc,
         toc         => $a{toc},
@@ -614,6 +624,9 @@ sub _on_exit {
     elsif ($status != 0 && !$rec->{no_speed} && grep { /does not support changing speeds/i } @{ $rec->{tail} }) {
         # some USB drives do not change speed so cyanrip stops at -S: repeat the same rip without -S
         $rec->{no_speed} = 1;
+        if (defined $rec->{device} && $self->{on_no_speed_drive}) {
+            eval { $self->{on_no_speed_drive}->($rec->{device}); 1 } or warn "Ripper on_no_speed_drive: $@";
+        }
         $self->{current} = undef;
         $rec->{job}      = undef;
         $self->_remove_tmp($rec);

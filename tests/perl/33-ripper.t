@@ -706,6 +706,48 @@ sub mk {
     ok(!defined Plugins::AudioCD::Profiles::rip_speed('balanced', undef), 'rip_speed: no limit');
 }
 {
+    # a drive that refused -S is remembered: the next rip on it starts with eject -x, without the cyanrip -S try
+    my @learned;
+    my %known;
+    @SPAWNS = ();
+    my $n = 0;
+    $AUTO = sub {
+        my ($sp) = @_;
+        if (++$n == 1) { $sp->{on_line}->('Device does not support changing speeds!'); $sp->{on_exit}->(1) }
+        else { $sp->{on_line}->('DriveSpeed: set'); write_rip($sp); $sp->{on_exit}->(0) }
+    };
+    my $r = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip', eject => '/usr/bin/eject',
+        no_speed_drive => sub { $known{ $_[0] } }, on_no_speed_drive => sub { push @learned, $_[0]; $known{ $_[0] } = 1 });
+    $r->enqueue(disc => mkdisc(album => 'K1'), toc => $toc, device => '/dev/sr0', profile => 'balanced', quiet_speed => 4, rips_dir => fresh_rips());
+    is_deeply(\@learned, ['/dev/sr0'], 'refused -S: the drive is remembered');
+    is(scalar @SPAWNS, 2, 'refused -S: first rip still needs the retry');
+
+    @SPAWNS = ();
+    $n = 1;    # the next spawn succeeds
+    $r->enqueue(disc => mkdisc(album => 'K2'), toc => $toc, device => '/dev/sr0', profile => 'balanced', quiet_speed => 4, rips_dir => fresh_rips());
+    is(scalar @SPAWNS, 1, 'known drive: one spawn');
+    my @a = @{ $SPAWNS[0]{argv} };
+    is_deeply([ @a[0, 1, 3 .. 5] ], [ $^X, '-e', '/usr/bin/eject', '/dev/sr0', 4 ], 'known drive: the speed wrapper from the start');
+    ok(!(grep { $_ eq '-S' } @a), 'known drive: no -S for cyanrip');
+    is($r->history->[0]{result}, 'ok', 'known drive: rip ok');
+    ok(!defined $r->history->[0]{note}, 'known drive: speed set, no note');
+    is_deeply(\@learned, ['/dev/sr0'], 'known drive: not learned again');
+
+    # no speed wanted (balanced, quiet off): a plain rip, the memory does not matter
+    @SPAWNS = ();
+    $n = 1;
+    $r->enqueue(disc => mkdisc(album => 'K3'), toc => $toc, device => '/dev/sr0', profile => 'balanced', rips_dir => fresh_rips());
+    is($SPAWNS[0]{argv}[0], 'nice', 'known drive, no speed wanted: plain rip');
+    ok(!defined $r->history->[0]{note}, 'known drive, no speed wanted: no note');
+
+    # another drive is not affected
+    @SPAWNS = ();
+    $n = 1;
+    $r->enqueue(disc => mkdisc(album => 'K4'), toc => $toc, device => '/dev/sr1', profile => 'balanced', quiet_speed => 4, rips_dir => fresh_rips());
+    ok((grep { $_ eq '-S' } @{ $SPAWNS[0]{argv} }), 'other drive: cyanrip -S as usual');
+    $AUTO = undef;
+}
+{
     # the retry fails in _start (no space): the queue must not stall
     my $rips = fresh_rips();
     @SPAWNS = ();
