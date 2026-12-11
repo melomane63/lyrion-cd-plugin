@@ -602,54 +602,70 @@ sub mk {
     is($r->history->[0]{result}, 'ok', 'retry without -S succeeds');
 }
 {
-    # cyanrip refuses -S but eject is there: the retry sets the speed with eject -x
+    # a speed limit with eject there: eject -x before the rip, cyanrip without -S, one spawn
     my $rips = fresh_rips();
     @SPAWNS = ();
-    my $n = 0;
     my $speed_line = 'DriveSpeed: set';
-    $AUTO = sub {
-        my ($sp) = @_;
-        if (++$n == 1) { $sp->{on_line}->('Device does not support changing speeds!'); $sp->{on_exit}->(1) }
-        else { $sp->{on_line}->($speed_line); write_rip($sp); $sp->{on_exit}->(0) }
-    };
+    $AUTO = sub { my ($sp) = @_; $sp->{on_line}->($speed_line); write_rip($sp); $sp->{on_exit}->(0) };
     my $r = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip', eject => '/usr/bin/eject');
     $r->enqueue(disc => mkdisc(), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, rips_dir => $rips);
-    is(scalar @SPAWNS, 2, 'eject fallback: second spawn');
-    ok((grep { $_ eq '-S' } @{ $SPAWNS[0]{argv} }), 'eject fallback: the first try passes -S to cyanrip');
-    my @a = @{ $SPAWNS[1]{argv} };
-    is_deeply([ @a[0, 1, 3 .. 6] ], [ $^X, '-e', '/usr/bin/eject', '/dev/cdrom', 12, 1 ], 'eject fallback: speed wrapper with eject, device, speed, reset');
-    is($a[7], scalar(@a) - 8, 'eject fallback: count of the rip argv');
-    ok(!(grep { $_ eq '-S' } @a), 'eject fallback: no -S for cyanrip');
-    is($r->history->[0]{result}, 'ok', 'eject fallback: rip ok');
-    ok(!defined $r->history->[0]{note}, 'eject fallback: speed set, so no no_speed note');
+    is(scalar @SPAWNS, 1, 'eject first: one spawn');
+    my @a = @{ $SPAWNS[0]{argv} };
+    is_deeply([ @a[0, 1, 3 .. 6] ], [ $^X, '-e', '/usr/bin/eject', '/dev/cdrom', 12, 1 ], 'eject first: speed wrapper with eject, device, speed, reset');
+    is($a[7], scalar(@a) - 8, 'eject first: count of the rip argv');
+    ok(!(grep { $_ eq '-S' } @a), 'eject first: no -S for cyanrip');
+    is($r->history->[0]{result}, 'ok', 'eject first: rip ok');
+    ok(!defined $r->history->[0]{note}, 'eject first: speed set, so no no_speed note');
 
-    # eject -x failed: the note stays
+    # eject -x failed: the rip runs at full speed, with the note and a log line
     @SPAWNS = ();
-    ($n, $speed_line) = (0, 'DriveSpeed: failed (eject: Input/output error)');
+    $speed_line = 'DriveSpeed: failed (eject: Input/output error)';
     {
         my @w;
         local $SIG{__WARN__} = sub { push @w, $_[0] };
         $r->enqueue(disc => mkdisc(album => 'S2'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, rips_dir => fresh_rips());
         ok((grep { /could not set the drive speed.*Input\/output error/ } @w), 'eject -x failed: logged with the error');
     }
+    is(scalar @SPAWNS, 1, 'eject -x failed: no second spawn');
+    is($r->history->[0]{result}, 'ok', 'eject -x failed: the rip still succeeds');
     is($r->history->[0]{note}, 'no_speed', 'eject -x failed: note no_speed');
 
     # set after a few tries: no note
-    ($n, $speed_line) = (0, 'DriveSpeed: set (after 3 tries)');
+    @SPAWNS = ();
+    $speed_line = 'DriveSpeed: set (after 3 tries)';
     $r->enqueue(disc => mkdisc(album => 'S2b'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, rips_dir => fresh_rips());
     ok(!defined $r->history->[0]{note}, 'eject -x set after 3 tries: no no_speed note');
 
     # eject after the rip (cyanrip -Q): no speed reset on the open tray
     @SPAWNS = ();
-    ($n, $speed_line) = (0, 'DriveSpeed: set');
+    $speed_line = 'DriveSpeed: set';
     $r->enqueue(disc => mkdisc(album => 'S3'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 12, eject_after => 1, rips_dir => fresh_rips());
-    is($SPAWNS[1]{argv}[6], 0, 'eject after the rip: no speed reset');
+    is($SPAWNS[0]{argv}[6], 0, 'eject after the rip: no speed reset');
 
-    # no speed wanted (balanced, quiet off): plain retry, no wrapper
+    # no speed wanted (balanced, quiet off): a plain rip, no wrapper, no -S
     @SPAWNS = ();
-    $n = 0;
     $r->enqueue(disc => mkdisc(album => 'S4'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', rips_dir => fresh_rips());
-    is($SPAWNS[1]{argv}[0], 'nice', 'no speed wanted: the retry is not wrapped');
+    is($SPAWNS[0]{argv}[0], 'nice', 'no speed wanted: not wrapped');
+    ok(!(grep { $_ eq '-S' } @{ $SPAWNS[0]{argv} }), 'no speed wanted: no -S');
+    ok(!defined $r->history->[0]{note}, 'no speed wanted: no note');
+    $AUTO = undef;
+}
+{
+    # a speed limit without a usable eject: cyanrip -S, and the retry without -S when the drive refuses it
+    @SPAWNS = ();
+    my $n = 0;
+    $AUTO = sub {
+        my ($sp) = @_;
+        if (++$n == 1) { $sp->{on_line}->('Device does not support changing speeds!'); $sp->{on_exit}->(1) }
+        else { write_rip($sp); $sp->{on_exit}->(0) }
+    };
+    my $r = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip');
+    $r->enqueue(disc => mkdisc(album => 'N1'), toc => $toc, device => '/dev/cdrom', profile => 'balanced', quiet_speed => 4, rips_dir => fresh_rips());
+    ok((grep { $_ eq '-S' } @{ $SPAWNS[0]{argv} }), 'no eject: cyanrip -S');
+    is(scalar @SPAWNS, 2, 'no eject: retry after the refusal');
+    is($SPAWNS[1]{argv}[0], 'nice', 'no eject: the retry is not wrapped');
+    ok(!(grep { $_ eq '-S' } @{ $SPAWNS[1]{argv} }), 'no eject: the retry has no -S');
+    is($r->history->[0]{note}, 'no_speed', 'no eject: note no_speed');
     $AUTO = undef;
 }
 {
@@ -704,48 +720,6 @@ sub mk {
     is(Plugins::AudioCD::Profiles::rip_speed('secure', undef), 8, 'rip_speed: profile speed');
     is(Plugins::AudioCD::Profiles::rip_speed('balanced', 12), 12, 'rip_speed: quiet speed wins');
     ok(!defined Plugins::AudioCD::Profiles::rip_speed('balanced', undef), 'rip_speed: no limit');
-}
-{
-    # a drive that refused -S is remembered: the next rip on it starts with eject -x, without the cyanrip -S try
-    my @learned;
-    my %known;
-    @SPAWNS = ();
-    my $n = 0;
-    $AUTO = sub {
-        my ($sp) = @_;
-        if (++$n == 1) { $sp->{on_line}->('Device does not support changing speeds!'); $sp->{on_exit}->(1) }
-        else { $sp->{on_line}->('DriveSpeed: set'); write_rip($sp); $sp->{on_exit}->(0) }
-    };
-    my $r = $R->new(spawn => $fake, df => $big_df, cyanrip => 'cyanrip', eject => '/usr/bin/eject',
-        no_speed_drive => sub { $known{ $_[0] } }, on_no_speed_drive => sub { push @learned, $_[0]; $known{ $_[0] } = 1 });
-    $r->enqueue(disc => mkdisc(album => 'K1'), toc => $toc, device => '/dev/sr0', profile => 'balanced', quiet_speed => 4, rips_dir => fresh_rips());
-    is_deeply(\@learned, ['/dev/sr0'], 'refused -S: the drive is remembered');
-    is(scalar @SPAWNS, 2, 'refused -S: first rip still needs the retry');
-
-    @SPAWNS = ();
-    $n = 1;    # the next spawn succeeds
-    $r->enqueue(disc => mkdisc(album => 'K2'), toc => $toc, device => '/dev/sr0', profile => 'balanced', quiet_speed => 4, rips_dir => fresh_rips());
-    is(scalar @SPAWNS, 1, 'known drive: one spawn');
-    my @a = @{ $SPAWNS[0]{argv} };
-    is_deeply([ @a[0, 1, 3 .. 5] ], [ $^X, '-e', '/usr/bin/eject', '/dev/sr0', 4 ], 'known drive: the speed wrapper from the start');
-    ok(!(grep { $_ eq '-S' } @a), 'known drive: no -S for cyanrip');
-    is($r->history->[0]{result}, 'ok', 'known drive: rip ok');
-    ok(!defined $r->history->[0]{note}, 'known drive: speed set, no note');
-    is_deeply(\@learned, ['/dev/sr0'], 'known drive: not learned again');
-
-    # no speed wanted (balanced, quiet off): a plain rip, the memory does not matter
-    @SPAWNS = ();
-    $n = 1;
-    $r->enqueue(disc => mkdisc(album => 'K3'), toc => $toc, device => '/dev/sr0', profile => 'balanced', rips_dir => fresh_rips());
-    is($SPAWNS[0]{argv}[0], 'nice', 'known drive, no speed wanted: plain rip');
-    ok(!defined $r->history->[0]{note}, 'known drive, no speed wanted: no note');
-
-    # another drive is not affected
-    @SPAWNS = ();
-    $n = 1;
-    $r->enqueue(disc => mkdisc(album => 'K4'), toc => $toc, device => '/dev/sr1', profile => 'balanced', quiet_speed => 4, rips_dir => fresh_rips());
-    ok((grep { $_ eq '-S' } @{ $SPAWNS[0]{argv} }), 'other drive: cyanrip -S as usual');
-    $AUTO = undef;
 }
 {
     # the retry fails in _start (no space): the queue must not stall

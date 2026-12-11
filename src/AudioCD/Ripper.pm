@@ -160,12 +160,8 @@ sub new {
         on_change    => $a{on_change},
         cyanrip      => $a{cyanrip} || Plugins::AudioCD::Tools::find('cyanrip') || 'cyanrip',
         metaflac     => $a{metaflac},    # path; undef = no metaflac on the system
-        eject        => $a{eject},       # path; set the speed with eject -x when cyanrip refuses -S; undef = no fallback
+        eject        => $a{eject},       # path; a speed limit is set with eject -x before the rip; undef = cyanrip -S
         replaygain   => $a{replaygain},  # sub -> metaflac | cyanrip | none (live pref); undef = 'metaflac'
-        # drives that refused -S before: sub($device) -> true; on_no_speed_drive: sub($device), called when
-        # cyanrip refuses -S, so the next rip on that drive sets the speed with eject -x from the start
-        no_speed_drive    => $a{no_speed_drive},
-        on_no_speed_drive => $a{on_no_speed_drive},
         now          => $a{now} || sub { time },
         current      => undef,
         queue        => [],
@@ -217,8 +213,8 @@ sub _notify {
     return;
 }
 
-# note: 'no_speed' (rip repeated without a speed limit: cyanrip refused -S and eject -x was not there
-# or failed; also applies when the retry gives up in _start),
+# note: 'no_speed' (the rip ran without a speed limit: eject -x failed, or there is no usable eject and
+# cyanrip refused -S; also applies when the retry gives up in _start),
 # 'check_offset' (all tracks AccurateRip mismatch, and the disc is in the database); several notes: comma separated.
 sub _add_history {
     my ($self, $rec, $result, %extra) = @_;
@@ -341,13 +337,13 @@ sub enqueue {
         if defined $free && $free < $needed;
 
     my $id = sprintf('rip-%d-%d', $self->{now}->(), ++$SEQ);
-    # a drive that refused -S before: no first cyanrip with -S (on some drives, BU40N on piCorePlayer, the disc
-    # was out after it), the speed is set with eject -x before the rip right away
-    my $known = defined $a{device} && $self->{no_speed_drive}
-        && defined Plugins::AudioCD::Profiles::rip_speed($a{profile} // 'balanced', $a{quiet_speed})
-        && eval { $self->{no_speed_drive}->($a{device}) } ? 1 : 0;
+    # a speed limit is set with eject -x before the rip, and cyanrip runs without -S: released cyanrip refuses -S
+    # on many drives (ASUS SDRW-08U7M-U, BU40N) that do slow down with eject -x, and on some (BU40N on piCorePlayer)
+    # the disc was out after the refused try. Without a usable eject, cyanrip gets -S (and a retry without it).
+    my $by_eject = defined $a{device} && defined $self->{eject} && length $self->{eject}
+        && defined Plugins::AudioCD::Profiles::rip_speed($a{profile} // 'balanced', $a{quiet_speed}) ? 1 : 0;
     push @{ $self->{queue} }, {
-        ($known ? (no_speed => 1) : ()),
+        ($by_eject ? (no_speed => 1) : ()),
         id          => $id,
         disc        => $disc,
         toc         => $a{toc},
@@ -516,7 +512,7 @@ sub _start {
         my ($k, $wrap) = replaygain_plan($self->_replaygain_mode, $self->{metaflac});
         push @c, '-K' if $k;
         @c = replaygain_argv($self->{metaflac}, @c) if $wrap;
-        # cyanrip refused -S (the drive says it cannot change speed): set it with eject -x instead
+        # a speed limit without -S: set it with eject -x before the rip
         my $speed = Plugins::AudioCD::Profiles::rip_speed($rec->{profile}, $rec->{quiet_speed});
         @c = speed_argv($self->{eject}, $rec->{device}, $speed, !$rec->{eject_after}, @c)
             if $rec->{no_speed} && defined $speed && defined $self->{eject} && length $self->{eject} && defined $rec->{device};
@@ -624,9 +620,6 @@ sub _on_exit {
     elsif ($status != 0 && !$rec->{no_speed} && grep { /does not support changing speeds/i } @{ $rec->{tail} }) {
         # some USB drives do not change speed so cyanrip stops at -S: repeat the same rip without -S
         $rec->{no_speed} = 1;
-        if (defined $rec->{device} && $self->{on_no_speed_drive}) {
-            eval { $self->{on_no_speed_drive}->($rec->{device}); 1 } or warn "Ripper on_no_speed_drive: $@";
-        }
         $self->{current} = undef;
         $rec->{job}      = undef;
         $self->_remove_tmp($rec);
