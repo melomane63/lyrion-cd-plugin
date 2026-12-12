@@ -487,15 +487,6 @@ sub initPlugin {
 		metaflac     => Plugins::AudioCD::Tools::find('metaflac'),
 		eject        => Plugins::AudioCD::Tools::find_full('eject'),    # eject -x: busybox eject has no -x
 		replaygain   => sub { $prefs->get('replayGain') },    # live: a settings change applies to the next rip
-		no_speed_drive    => sub { my $l = $prefs->get('noSpeedDrives'); return ref $l eq 'ARRAY' && grep { $_ eq $_[0] } @$l },
-		on_no_speed_drive => sub {
-			my ($dev) = @_;
-			my $l = $prefs->get('noSpeedDrives');
-			$l = [] unless ref $l eq 'ARRAY';
-			return if grep { $_ eq $dev } @$l;
-			$prefs->set(noSpeedDrives => [ @$l, $dev ]);
-			$log->warn("$dev refused cyanrip -S: from now on the speed is set with eject -x before the rip");
-		},
 		on_change    => sub { return unless $STATE; _sync_drive(); $STATE->on_rip_change; $STATE->on_jobs_changed },
 	);
 	my $n = $RIPPER->recover_interrupted(_rips_dir());
