@@ -238,6 +238,41 @@ sub loaded {
 	is($w->{state}->snapshot->{metadata}{album}, 'From cache', 'cache hit: album');
 }
 
+# GnuDB / CD-Text result in the cache: used while fresh, looked up again after RELOOKUP_AFTER (MusicBrainz may know the disc now)
+{
+	my $old = time - $S->can('RELOOKUP_AFTER')->() - 10;
+	for my $src (qw(gnudb cdtext)) {
+		my $w = world();
+		$w->{meta}->put($ID, mkresult(album => "From $src", source => $src));
+		$w->{state}->on_load;
+		is(scalar @{ $w->{lookup}{calls} }, 0, "$src cache, fresh: no lookup");
+		is($w->{state}->snapshot->{metadata}{album}, "From $src", "$src cache, fresh: cached data");
+
+		my $w2 = world();
+		$w2->{meta}->put($ID, mkresult(album => "From $src", source => $src));
+		utime $old, $old, "$w2->{dir}/meta/$ID.json";
+		$w2->{state}->on_load;
+		is(scalar @{ $w2->{lookup}{calls} }, 1, "$src cache, old: looked up again");
+		$w2->{lookup}->last_cb->(mkresult(album => 'From MusicBrainz'));
+		is($w2->{state}->snapshot->{metadata}{album}, 'From MusicBrainz', "$src cache, old: the new result is used");
+		is($w2->{meta}->get($ID)->{disc}{source}, 'musicbrainz', "$src cache, old: and cached");
+	}
+	# old MusicBrainz result: stays
+	my $w = world();
+	$w->{meta}->put($ID, mkresult(album => 'From cache'));
+	utime $old, $old, "$w->{dir}/meta/$ID.json";
+	$w->{state}->on_load;
+	is(scalar @{ $w->{lookup}{calls} }, 0, 'old MusicBrainz cache: no lookup');
+	# old GnuDB result with a manual edit: the edit is the user's decision, no lookup
+	my $w3 = world();
+	$w3->{meta}->put($ID, mkresult(album => 'From gnudb', source => 'gnudb'));
+	$w3->{meta}->put_manual($ID, mkdisc(album => 'My title'));
+	utime $old, $old, "$w3->{dir}/meta/$ID.json";
+	$w3->{state}->on_load;
+	is(scalar @{ $w3->{lookup}{calls} }, 0, 'old GnuDB cache with a manual edit: no lookup');
+	is($w3->{state}->snapshot->{metadata}{album}, 'My title', 'old GnuDB cache with a manual edit: the edit');
+}
+
 # offline: skips MetaCache and asks only for CD-Text/generic
 {
 	my $w = world();

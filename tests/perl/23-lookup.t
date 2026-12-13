@@ -333,4 +333,61 @@ sub run {
 	ok(!(grep { ref } @{ $w->{argv} }), 'no references in argv');
 }
 
+# --- MusicBrainz busy (503): retried after a delay, then MusicBrainz data; 404 and network errors are not retried ---
+sub mb_seq_world {
+	my (@answers) = @_;    # per MB request: [status, body] (ok) or 'msg' (err)
+	my $w = world(query => [ 200, slurp('gnudb-query-210.txt') ], read => [ 200, slurp('gnudb-read.txt') ]);
+	$w->{mb_n} = 0;
+	my $inner = $w->{http_get};
+	$w->{lookup} = $L->can('new')->($L, run_cmd => $w->{run_cmd}, timer => $w->{timer}, now => $w->{now},
+		http_get => sub {
+			my ($url, $ok, $err) = @_;
+			return $inner->(@_) unless $url =~ m{musicbrainz\.org};
+			push @{ $w->{urls} }, $url;
+			my $a = $answers[ $w->{mb_n}++ ] // '404 Not Found';
+			return ref $a ? $ok->($a->[1], $a->[0]) : $err->($a);
+		});
+	return $w;
+}
+sub fire_retries {    # runs the pending retry timers (3 s), not the watchdogs
+	my ($w) = @_;
+	while (my ($i) = grep { $w->{pending}[$_][0] < 10 } 0 .. $#{ $w->{pending} }) {
+		my ($t) = splice @{ $w->{pending} }, $i, 1;
+		$t->[1]->();
+	}
+}
+{
+	my $w = mb_seq_world('503 Service Temporarily Unavailable', [ 200, slurp('mb-fuzzy-real.json') ]);
+	my ($res, $n) = (undef, 0);
+	$w->{lookup}->lookup($toc, sub { $res = $_[0]; $n++ });
+	is($n, 0, '503: no result yet, a retry is waiting');
+	fire_retries($w);
+	is($n, 1, '503 then 200: exactly one callback');
+	is($w->{mb_n}, 2, '503 then 200: two MusicBrainz requests');
+	is($res->{disc}{source}, 'musicbrainz', '503 then 200: MusicBrainz data');
+}
+{
+	my $w = mb_seq_world(('503 Service Unavailable') x 5);
+	my ($res, $n) = (undef, 0);
+	$w->{lookup}->lookup($toc, sub { $res = $_[0]; $n++ });
+	fire_retries($w);
+	is($w->{mb_n}, 3, 'always 503: 1 + 2 retries');
+	is($n, 1, 'always 503: exactly one callback');
+	is($res->{disc}{source}, 'gnudb', 'always 503: then GnuDB');
+}
+{
+	my $w = mb_seq_world([ 502, '' ], [ 200, slurp('mb-fuzzy-real.json') ]);
+	my ($res, $n) = (undef, 0);
+	$w->{lookup}->lookup($toc, sub { $res = $_[0]; $n++ });
+	fire_retries($w);
+	is($res->{disc}{source}, 'musicbrainz', '502 as a status: retried too');
+}
+for my $case ([ '404 Not Found', '404' ], [ 'network', 'network error' ], [ 'Timed out waiting for data', 'timeout' ]) {
+	my $w = mb_seq_world($case->[0], [ 200, slurp('mb-fuzzy-real.json') ]);
+	my ($res, $n) = (undef, 0);
+	$w->{lookup}->lookup($toc, sub { $res = $_[0]; $n++ });
+	is($w->{mb_n}, 1, "$case->[1]: no retry");
+	is($res && $res->{disc}{source}, 'gnudb', "$case->[1]: straight to GnuDB");
+}
+
 done_testing();

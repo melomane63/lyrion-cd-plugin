@@ -83,6 +83,14 @@ sub delete_manual {
 	return 1;
 }
 
+# Seconds since the lookup result was written (undef: no result file).
+sub age {
+	my ($self, $id) = @_;
+	return undef unless valid_id($id);
+	my @st = stat "$self->{dir}/$id.json";
+	return @st ? time - $st[9] : undef;
+}
+
 sub get {
 	my ($self, $id) = @_;
 	return undef unless valid_id($id);

@@ -432,7 +432,8 @@
     $('btn-eject').disabled = busy;
     $('btn-load').disabled = busy;
     var md = (snap && snap.metadata) || {};
-    var noData = !!(snap && snap.status === 'ready' && (md.source === 'generic' || !(snap.releases || []).length));
+    // Try again also when the data is only from GnuDB or CD-Text: a new MusicBrainz lookup may find the disc now.
+    var noData = !!(snap && snap.status === 'ready' && (md.source === 'generic' || md.source === 'gnudb' || md.source === 'cdtext' || !(snap.releases || []).length));
     $('btn-retry').hidden = !noData;
     $('btn-retry').disabled = busy;
     var plays = document.querySelectorAll('#tracks .play');
