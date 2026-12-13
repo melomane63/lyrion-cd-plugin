@@ -314,9 +314,26 @@ sub run {
 	ok(scalar @{ $w->{urls} } >= 3, 'there are URLs');
 	for my $u (@{ $w->{urls} }) {
 		if ($u =~ m{^https://musicbrainz\.org/ws/2/discid/[A-Za-z0-9._-]{28}\?toc=[0-9+]+&inc=[a-z+-]+&fmt=json$}) { pass("MB URL clean: $u") }
-		elsif ($u =~ m{^https://gnudb\.gnudb\.org/~cddb/cddb\.cgi\?cmd=cddb\+(query|read)\+[0-9a-z+]+&hello=audiocd\+lyrion-cd-plugin\+AudioCD\+0\.1\.0&proto=6$}) { pass("GnuDB URL clean: $u") }
+		elsif ($u =~ m{^https://gnudb\.gnudb\.org/~cddb/cddb\.cgi\?cmd=cddb\+(query|read)\+[0-9a-z+]+&hello=nas963\+gmail\.com\+AudioCD-for-Lyrion-Music-Server\+0\.1\.0&proto=6$}) { pass("GnuDB URL clean: $u") }
 		else { fail("unexpected URL: $u") }
 	}
+}
+
+# --- GnuDB rejects the client (not registered yet): miss, no read, CD-Text next, warning logged once ---
+{
+	my $w = world(mb => [ 404, '{}' ], query => [ 200, slurp('gnudb-query-unregistered.txt') ], read => [ 200, slurp('gnudb-read.txt') ],
+		cdinfo => slurp('cdinfo-cdtext.txt'));
+	my @logged;
+	$w->{lookup} = $L->can('new')->($L, http_get => $w->{http_get}, run_cmd => $w->{run_cmd},
+		timer => $w->{timer}, now => $w->{now}, version => '0.1.0', device => '/dev/cdrom', log => sub { push @logged, [@_] });
+	my $r = run($w);
+	is($r->{disc}{source}, 'cdtext', 'GnuDB rejected -> CD-Text');
+	ok(!(grep { /cmd=cddb\+read/ } @{ $w->{urls} }), 'GnuDB rejected: no read request');
+	is(scalar @logged, 1, 'GnuDB rejected: one log line');
+	is($logged[0][0], 'warn', 'GnuDB rejected: logged as warn');
+	like($logged[0][1], qr/GnuDB/, 'GnuDB rejected: message names GnuDB');
+	run($w);
+	is(scalar @logged, 1, 'GnuDB rejected: logged only once per server run');
 }
 
 # --- device as a code ref: read on every lookup (the pref changes without a restart) ---

@@ -2,7 +2,9 @@ package Plugins::AudioCD::Metadata::GnuDB;
 
 # GnuDB (CDDB protocol 6, UTF-8) as a fallback when MusicBrainz does not have the disc. Pure Perl, no Slim dependencies.
 # Lookup does the HTTP; here there are only URLs and parsing. The input text is already decoded (Perl characters).
-# Requests carry no personal data: the hello string is static.
+# Requests carry no user data. GnuDB requires a contact email and a descriptive client name in hello
+# (https://gnudb.org/howtognudb.php), so hello carries the developer contact; the client is registered
+# with GnuDB under that address. Until GnuDB accepts it, every query gets a fake match (see rejected).
 
 use strict;
 use warnings;
@@ -11,6 +13,7 @@ use utf8;
 use constant CDDB_BASE => 'https://gnudb.gnudb.org/~cddb/cddb.cgi';
 use constant PREGAP    => 150;
 use constant FPS       => 75;
+use constant HELLO     => 'nas963+gmail.com+AudioCD-for-Lyrion-Music-Server';
 
 sub _esc {
 	my ($s) = @_;
@@ -21,7 +24,7 @@ sub _esc {
 sub _hello {
 	my ($version) = @_;
 	$version = '0' unless defined $version && length $version;
-	return 'hello=audiocd+lyrion-cd-plugin+AudioCD+' . _esc($version) . '&proto=6';
+	return 'hello=' . HELLO . '+' . _esc($version) . '&proto=6';
 }
 
 # cddb query <id> <n> <offset+150>... <seconds>; all tracks (data too), as in DiscId::cddb_id.
@@ -45,9 +48,18 @@ sub _lines {
 	return map { s/\r$//r } split /\n/, $text;
 }
 
+# GnuDB answers an unknown or unregistered client with a fake 210 match whose title is the error
+# ("500 Unknown application / developer email ...").
+sub rejected {
+	my ($text) = @_;
+	return 0 unless defined $text;
+	return $text =~ /^\S+\s+[0-9a-fA-F]{8}\s+5\d\d\s+Unknown application/m ? 1 : 0;
+}
+
 # 200: one match in the first line; 210/211: list up to the '.' line; the rest (202, 4xx, 5xx): no matches.
 sub parse_query {
 	my ($text) = @_;
+	return [] if rejected($text);
 	my @lines = _lines($text);
 	return [] unless @lines;
 	my $head = shift @lines;

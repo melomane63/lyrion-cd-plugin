@@ -43,6 +43,7 @@ sub new {
 		now      => $a{now} || sub { Time::HiRes::time() },
 		version  => defined $a{version} ? $a{version} : '0',
 		device   => $a{device},    # string or sub (the Plugin reads the pref for each lookup)
+		log      => ref $a{log} eq 'CODE' ? $a{log} : sub { },    # ($level, $message)
 		next_mb  => undef,
 	}, $class;
 }
@@ -163,7 +164,14 @@ sub _gnudb {
 		sub {
 			my ($body, $status) = @_;
 			return $cb->(undef) unless defined $status && $status == 200;
-			my $m = Plugins::AudioCD::Metadata::GnuDB::parse_query(_decode_utf8($body));
+			my $text = _decode_utf8($body);
+			if (Plugins::AudioCD::Metadata::GnuDB::rejected($text)) {
+				# Once per server run: GnuDB does not accept this client yet (registration pending).
+				$self->{log}->(warn => 'GnuDB: lookups are refused until GnuDB registers this plugin; no GnuDB data for now')
+					unless $self->{gnudb_rejected}++;
+				return $cb->(undef);
+			}
+			my $m = Plugins::AudioCD::Metadata::GnuDB::parse_query($text);
 			return $cb->(undef) unless @$m;
 			$self->_get(
 				Plugins::AudioCD::Metadata::GnuDB::read_url($m->[0]{category}, $m->[0]{id}, $v),
