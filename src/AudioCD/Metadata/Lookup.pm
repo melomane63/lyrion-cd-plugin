@@ -29,6 +29,8 @@ use Plugins::AudioCD::Metadata::CdText;
 use constant MB_INTERVAL    => 1;
 use constant CDTEXT_TIMEOUT => 10;    # watchdog for cd-info
 use constant LOOKUP_TIMEOUT => 60;    # watchdog for the whole lookup
+use constant MB_RETRIES     => 2;     # extra MusicBrainz tries after a busy answer (503/429/5xx) or no answer
+use constant MB_RETRY_DELAY => 3;     # s between them
 
 sub new {
 	my ($class, %a) = @_;
@@ -41,6 +43,7 @@ sub new {
 		now      => $a{now} || sub { Time::HiRes::time() },
 		version  => defined $a{version} ? $a{version} : '0',
 		device   => $a{device},    # string or sub (the Plugin reads the pref for each lookup)
+		log      => ref $a{log} eq 'CODE' ? $a{log} : sub { },    # ($level, $message)
 		next_mb  => undef,
 	}, $class;
 }
@@ -161,7 +164,14 @@ sub _gnudb {
 		sub {
 			my ($body, $status) = @_;
 			return $cb->(undef) unless defined $status && $status == 200;
-			my $m = Plugins::AudioCD::Metadata::GnuDB::parse_query(_decode_utf8($body));
+			my $text = _decode_utf8($body);
+			if (Plugins::AudioCD::Metadata::GnuDB::rejected($text)) {
+				# Once per server run: GnuDB does not accept this client yet (registration pending).
+				$self->{log}->(warn => 'GnuDB: lookups are refused until GnuDB registers this plugin; no GnuDB data for now')
+					unless $self->{gnudb_rejected}++;
+				return $cb->(undef);
+			}
+			my $m = Plugins::AudioCD::Metadata::GnuDB::parse_query($text);
 			return $cb->(undef) unless @$m;
 			$self->_get(
 				Plugins::AudioCD::Metadata::GnuDB::read_url($m->[0]{category}, $m->[0]{id}, $v),
@@ -287,9 +297,21 @@ sub lookup {
 
 	if ($opt{offline}) { $try_cdtext->(); return }
 
+	my $mb_url = Plugins::AudioCD::Metadata::MusicBrainz::discid_url($ids->{discid}, Plugins::AudioCD::DiscId::mb_toc_string($toc));
+	my $mb_tries = 0;
+	my $mb_try;
+	# MusicBrainz busy (503/429/5xx): try again a few times before GnuDB. Not after 404 (the disc is not there)
+	# or a timeout / network error (a retry would only make the wait longer).
+	my $mb_retry = sub {
+		return if $done;
+		if ($mb_tries++ >= MB_RETRIES) { undef $mb_try; return $try_gnudb->() }
+		$self->{timer}->(MB_RETRY_DELAY, sub { $mb_try->() unless $done });
+	};
 	my $mb_done = sub {
 		my ($body, $status) = @_;
-		return $try_gnudb->() unless defined $status && $status == 200;
+		return $mb_retry->() if defined $status && ($status == 429 || $status >= 500);
+		undef $mb_try;    # no more tries: breaks the closure cycle
+		return $try_gnudb->() unless $status == 200;
 		my $cands = Plugins::AudioCD::Metadata::MusicBrainz::parse_releases($body, $ids->{discid}, $count);
 		return $try_gnudb->() unless @$cands;
 
@@ -313,11 +335,15 @@ sub lookup {
 		});
 	};
 
-	$self->_mb_get(
-		Plugins::AudioCD::Metadata::MusicBrainz::discid_url($ids->{discid}, Plugins::AudioCD::DiscId::mb_toc_string($toc)),
-		$mb_done,
-		sub { $try_gnudb->() },
-	);
+	# The LMS getter reports an HTTP error status as an error message ("503 Service Unavailable" ...).
+	my $mb_err = sub {
+		my ($msg) = @_;
+		return $mb_retry->() if defined $msg && $msg =~ /\b(?:429|5\d\d)\b/;
+		undef $mb_try;
+		$try_gnudb->();
+	};
+	$mb_try = sub { $self->_mb_get($mb_url, $mb_done, $mb_err) };
+	$mb_try->();
 	return;
 }
 

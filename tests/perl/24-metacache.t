@@ -65,4 +65,14 @@ is($c->get($id2), undef, 'damaged JSON -> undef');
 	ok(!eval { $c->delete_manual('../x'); 1 }, 'delete_manual: an invalid ID dies');
 }
 
+# age: seconds since the result was written
+{
+	cmp_ok($c->age($id), '<=', 5, 'age: just written');
+	my $t = time - 7200;
+	utime $t, $t, "$dir/cache/$id.json";
+	cmp_ok($c->age($id), '>=', 7200, 'age: old file');
+	is($c->age('BBBBBBBBBBBBBBBBBBBBBBBBBBB-'), undef, 'age: no result file -> undef');
+	is($c->age('../x'), undef, 'age: invalid ID -> undef');
+}
+
 done_testing();

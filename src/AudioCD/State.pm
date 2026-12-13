@@ -55,6 +55,9 @@ use Plugins::AudioCD::Url;
 use constant CDS_DISC_OK => 4;
 use constant CDS_NO_DISC => 1;
 use constant CDS_TRAY_OPEN => 2;
+# A cached result from GnuDB or CD-Text (MusicBrainz had nothing or was busy) is looked up again
+# when the disc is inserted after this many seconds: the disc ID may have been added to MusicBrainz since.
+use constant RELOOKUP_AFTER => 3600;
 
 my @REQUIRED = qw(pref request_toc lookup metacache cache ripper);
 my %NOOP = (
@@ -296,7 +299,7 @@ sub _on_toc {
 
 	unless ($o{offline} || $o{force}) {
 		my $cached = eval { $self->{d}{metacache}->get($id) };
-		if (ref $cached eq 'HASH' && ref $cached->{disc} eq 'HASH') {
+		if (ref $cached eq 'HASH' && ref $cached->{disc} eq 'HASH' && !$self->_relookup($id, $cached)) {
 			$self->_apply($cached);
 			return;
 		}
@@ -320,6 +323,17 @@ sub _on_toc {
 		$self->on_lookup_done({ discid => $id, cddbid => $self->{cddbid}, candidates => [], selected => 0, disc => $disc, cover_urls => [] }, offline => 1);
 	}
 	return;
+}
+
+# Cached result without MusicBrainz data (GnuDB, CD-Text) and older than RELOOKUP_AFTER: look it up again.
+# A manual edit is the user's decision and stays (it also wins over a new result).
+sub _relookup {
+	my ($self, $id, $cached) = @_;
+	my $src = $cached->{disc}{source} // '';
+	return 0 unless $src eq 'gnudb' || $src eq 'cdtext';
+	my $mc = $self->{d}{metacache};
+	my $age = $mc->can('age') ? eval { $mc->age($id) } : undef;
+	return defined $age && $age >= RELOOKUP_AFTER ? 1 : 0;
 }
 
 # Lookup (or cache) result. Generic and offline results are not cached; a manual edit wins.

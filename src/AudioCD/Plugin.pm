@@ -498,6 +498,7 @@ sub initPlugin {
 		timer    => sub { _timer(@_); return },
 		version  => $VERSION,
 		device   => \&_device,    # live: a settings change applies without a restart
+		log      => sub { my ($lvl, $msg) = @_; $lvl eq 'warn' ? $log->warn($msg) : $log->info($msg) },
 	);
 
 	my $last_status = '';

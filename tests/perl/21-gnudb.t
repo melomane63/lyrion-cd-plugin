@@ -42,12 +42,12 @@ is($cddbid, '6a0a1f09', 'cddb id of the real disc');
 is(
 	$G->can('query_url')->($toc, $cddbid, '1.2.3'),
 	'https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+query+6a0a1f09+9+150+22063+38162+57206+86997+97725+115508+133129+158574+2593'
-		. '&hello=audiocd+lyrion-cd-plugin+AudioCD+1.2.3&proto=6',
-	'query_url: offsets +150, seconds, hello without personal data'
+		. '&hello=nas963+gmail.com+AudioCD-for-Lyrion-Music-Server+1.2.3&proto=6',
+	'query_url: offsets +150, seconds, hello with the developer contact (GnuDB rule), no user data'
 );
 is(
 	$G->can('read_url')->('data', '6a0a1f86', '1.2.3'),
-	'https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+read+data+6a0a1f86&hello=audiocd+lyrion-cd-plugin+AudioCD+1.2.3&proto=6',
+	'https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+read+data+6a0a1f86&hello=nas963+gmail.com+AudioCD-for-Lyrion-Music-Server+1.2.3&proto=6',
 	'read_url'
 );
 
@@ -67,6 +67,13 @@ is_deeply($m, [ { category => 'data', id => '17018d88', title => 'Ramaj Eroc / A
 is_deeply($G->can('parse_query')->(slurp('gnudb-query-202.txt')), [], '202: no match');
 is_deeply($G->can('parse_query')->(''), [], 'empty answer');
 is_deeply($G->can('parse_query')->(undef), [], 'undef answer');
+
+# GnuDB answers an unknown/unregistered client with a fake 210 match whose title is an error.
+my $unreg = slurp('gnudb-query-unregistered.txt');
+is_deeply($G->can('parse_query')->($unreg), [], 'unregistered client: the fake match is not a match');
+ok($G->can('rejected')->($unreg), 'rejected: unregistered client recognised');
+ok(!$G->can('rejected')->(slurp('gnudb-query-210.txt')), 'rejected: a real 210 list is not a rejection');
+ok(!$G->can('rejected')->(undef), 'rejected: undef');
 
 # --- parse_read ---
 my $d = $G->can('parse_read')->(slurp('gnudb-read.txt'), 9);
