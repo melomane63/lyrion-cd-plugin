@@ -13,7 +13,7 @@ use utf8;
 use constant CDDB_BASE => 'https://gnudb.gnudb.org/~cddb/cddb.cgi';
 use constant PREGAP    => 150;
 use constant FPS       => 75;
-use constant HELLO     => 'nas963+gmail.com+AudioCD-for-Lyrion-Music-Server';
+use constant HELLO     => 'nas963+gmail.com+AudioCD';    # the name GnuDB registered (2026-12-14)
 
 sub _esc {
 	my ($s) = @_;

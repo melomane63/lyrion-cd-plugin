@@ -314,7 +314,7 @@ sub run {
 	ok(scalar @{ $w->{urls} } >= 3, 'there are URLs');
 	for my $u (@{ $w->{urls} }) {
 		if ($u =~ m{^https://musicbrainz\.org/ws/2/discid/[A-Za-z0-9._-]{28}\?toc=[0-9+]+&inc=[a-z+-]+&fmt=json$}) { pass("MB URL clean: $u") }
-		elsif ($u =~ m{^https://gnudb\.gnudb\.org/~cddb/cddb\.cgi\?cmd=cddb\+(query|read)\+[0-9a-z+]+&hello=nas963\+gmail\.com\+AudioCD-for-Lyrion-Music-Server\+0\.1\.0&proto=6$}) { pass("GnuDB URL clean: $u") }
+		elsif ($u =~ m{^https://gnudb\.gnudb\.org/~cddb/cddb\.cgi\?cmd=cddb\+(query|read)\+[0-9a-z+]+&hello=nas963\+gmail\.com\+AudioCD\+0\.1\.0&proto=6$}) { pass("GnuDB URL clean: $u") }
 		else { fail("unexpected URL: $u") }
 	}
 }
