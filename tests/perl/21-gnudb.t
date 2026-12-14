@@ -42,12 +42,12 @@ is($cddbid, '6a0a1f09', 'cddb id of the real disc');
 is(
 	$G->can('query_url')->($toc, $cddbid, '1.2.3'),
 	'https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+query+6a0a1f09+9+150+22063+38162+57206+86997+97725+115508+133129+158574+2593'
-		. '&hello=nas963+gmail.com+AudioCD-for-Lyrion-Music-Server+1.2.3&proto=6',
+		. '&hello=nas963+gmail.com+AudioCD+1.2.3&proto=6',
 	'query_url: offsets +150, seconds, hello with the developer contact (GnuDB rule), no user data'
 );
 is(
 	$G->can('read_url')->('data', '6a0a1f86', '1.2.3'),
-	'https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+read+data+6a0a1f86&hello=nas963+gmail.com+AudioCD-for-Lyrion-Music-Server+1.2.3&proto=6',
+	'https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+read+data+6a0a1f86&hello=nas963+gmail.com+AudioCD+1.2.3&proto=6',
 	'read_url'
 );
 

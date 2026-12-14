@@ -116,7 +116,7 @@ If the device cannot be opened because of permissions, the page shows a clear me
 2. Cover Art Archive: `GET https://coverartarchive.org/release/<mbid>/front-500`, then
    `release-group/<rgid>/front-500` as a fallback.
 3. GnuDB: `cddb query` then `cddb read` over HTTP (`gnudb.gnudb.org/~cddb/cddb.cgi`,
-   `hello` = `nas963 gmail.com AudioCD-for-Lyrion-Music-Server <version>` - GnuDB requires a contact
+   `hello` = `nas963 gmail.com AudioCD <version>` (registered with GnuDB 2026-12-14) - GnuDB requires a contact
    email and a registered client; until it accepts the client every query gets a fake match
    "500 Unknown application", which is treated as a miss and logged once - protocol 6).
 4. CD-Text: `cd-info --no-device-info --no-disc-mode` (from `libcdio-utils`), parsing

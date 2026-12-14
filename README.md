@@ -18,7 +18,7 @@ With the [Cast Now Playing](https://github.com/nas963/lyrion-cast-nowplaying) pl
 
 AudioCD asks MusicBrainz first. Only when MusicBrainz has no data for the disc does it ask GnuDB, then the disc's CD-Text.
 
-**GnuDB note (December 2026):** GnuDB answers only clients that are registered with it. AudioCD versions up to 1.7.12 were not registered, so GnuDB never gave them any data. 1.7.13 identifies itself as GnuDB asks, and registration has been requested. Until GnuDB accepts it, the GnuDB step gives no data: AudioCD writes one warning in the server log and goes on with CD-Text. Nothing needs to be done on your side.
+**GnuDB note:** GnuDB answers only registered clients. AudioCD is registered since 14 December 2026 and works with GnuDB from version 1.7.14; older versions get no GnuDB data and go on with CD-Text. If GnuDB ever refuses the plugin again, AudioCD writes one warning in the server log and goes on with CD-Text.
 
 ## Install
 
