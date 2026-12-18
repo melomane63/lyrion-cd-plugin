@@ -50,7 +50,7 @@ for my $st ('empty', 'error') {
 	is ref $load->{url}, 'CODE', 'Load CD is a link with an action';
 	my $sub;
 	$load->{url}->('CLIENT', sub { $sub = shift }, {});
-	is_deeply \@ran, [ [ 'audiocd', 'load' ] ], 'Load CD sends audiocd load';
+	is_deeply \@ran, [ [ 'audiocd', 'load', 'close:1' ] ], 'Load CD sends audiocd load close:1 (closes the tray first)';
 	is $sub->{items}[0]{type}, 'text', 'the answer is text';
 }
 is_deeply names(feed({ status => 'reading' })), ['PLUGIN_AUDIOCD_UI_READING'], 'reading: only the reading message';

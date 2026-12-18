@@ -1028,7 +1028,7 @@
     $('btn-eject').addEventListener('click', eject);
     $('hist-clear').addEventListener('click', clearHistory);
     $('btn-retry').addEventListener('click', function () { run(function () { return cmd('load', 'force:1'); }, t('UI_LOADING')); });
-    $('btn-load').addEventListener('click', function () { run(function () { return cmd('load'); }, t('UI_LOADING')); });
+    $('btn-load').addEventListener('click', function () { run(function () { return cmd('load', 'close:1'); }, t('UI_LOADING')); });
     $('rip-cancel').addEventListener('click', function () { run(function () { return cmd('cancel', 'id:' + $('rip-cancel').dataset.id); }); });
     $('form-rip').addEventListener('submit', submitRip);
     $('rip-dlg-cancel').addEventListener('click', function () { closeDialog($('dlg-rip')); });
