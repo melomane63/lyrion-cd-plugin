@@ -90,7 +90,7 @@ sub feed {
 			name  => _tr(\%o, 'PLUGIN_AUDIOCD'),
 			items => [
 				{ name => _tr(\%o, 'PLUGIN_AUDIOCD_UI_NO_DISC'), type => 'text' },
-				_action(\%o, _tr(\%o, 'PLUGIN_AUDIOCD_UI_LOAD_CD'), [ 'audiocd', 'load' ], 'PLUGIN_AUDIOCD_UI_LOADING'),
+				_action(\%o, _tr(\%o, 'PLUGIN_AUDIOCD_UI_LOAD_CD'), [ 'audiocd', 'load', 'close:1' ], 'PLUGIN_AUDIOCD_UI_LOADING'),
 			],
 		});
 	}

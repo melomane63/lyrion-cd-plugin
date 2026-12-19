@@ -81,6 +81,64 @@ BEGIN { use_ok('Plugins::AudioCD::Eject') }
     }
 }
 
+# ---- close_async: eject -t (close the tray); no ioctl fallback ----
+{
+    my (@spawns, @warns, $dones);
+    my $spawn = sub { my %a = @_; push @spawns, {%a}; return bless {}, 'FakeJob' };
+    my $run = sub { @spawns = @warns = (); $dones = 0;
+        Plugins::AudioCD::Eject::close_async('/dev/sr0', spawn => $spawn, warn => sub { push @warns, @_ }, done => sub { $dones++ }, @_) };
+
+    $run->(tool => '/usr/bin/eject');
+    is(scalar @spawns, 1, 'close_async: the tool is started');
+    my @argv = @{ $spawns[0]{argv} };
+    is_deeply([ @argv[-3 .. -1] ], ['/usr/bin/eject', '-t', '/dev/sr0'], 'close_async: eject -t <dev>');
+    is($argv[0], 'nice', 'close_async: low_prio (nice)');
+    is($dones, 0, 'close_async: done only after the tool exits');
+    $spawns[0]{on_line}->('eject: CD-ROM tray close command failed');
+    $spawns[0]{on_exit}->(1);
+    is($dones, 1, 'close_async: done also after a failure (slim drives have no motor)');
+    like($warns[0] // '', qr/close .*status 1.*tray close command failed/, 'close_async: failure is warned with the tool output');
+
+    $run->(tool => undef);
+    is(scalar @spawns, 0, 'close_async: no tool: nothing is started');
+    is($dones, 1, 'close_async: no tool: done right away');
+    like($warns[0] // '', qr/not installed/, 'close_async: no tool: warning');
+}
+
+# ---- wait_disc: status checks after closing until the disc is ready ----
+{
+    my (@timers, @status_cbs, $ready, $gaveup);
+    my %o = (
+        status  => sub { push @status_cbs, $_[0] },
+        timer   => sub { push @timers, [@_] },
+        delay   => 1,
+        tries   => 3,
+        ready   => sub { $ready++ },
+        give_up => sub { $gaveup++ },
+    );
+    Plugins::AudioCD::Eject::wait_disc(%o);
+    is(scalar @timers, 1, 'wait_disc: the first check after a delay');
+    $timers[-1][1]->();
+    $status_cbs[-1]->(3);    # not ready
+    ok(!$ready, 'wait_disc: not ready yet');
+    $timers[-1][1]->();
+    $status_cbs[-1]->(4);    # disc ok
+    is($ready, 1, 'wait_disc: ready on DISC_OK');
+
+    (@timers, @status_cbs, $ready, $gaveup) = ();
+    Plugins::AudioCD::Eject::wait_disc(%o);
+    $timers[-1][1]->();
+    $status_cbs[-1]->(1);    # closed, no disc
+    ok(!$ready && !$gaveup, 'wait_disc: empty drive: neither load nor give up');
+    is(scalar @timers, 1, 'wait_disc: empty drive: no further checks');
+
+    (@timers, @status_cbs, $ready, $gaveup) = ();
+    Plugins::AudioCD::Eject::wait_disc(%o);
+    for (1 .. 3) { $timers[-1][1]->(); $status_cbs[-1]->(undef, 'drive_timeout') }
+    ok(!$ready, 'wait_disc: errors do not load');
+    is($gaveup, 1, 'wait_disc: gives up after tries checks');
+}
+
 # Drive.pm (ioctl library) is not used in the LMS process for ejecting
 ok(!Plugins::AudioCD::Eject->can('ioctl'), 'Eject does no ioctl');
 ok(!$INC{'Plugins/AudioCD/Drive.pm'}, 'Eject does not load Drive.pm');

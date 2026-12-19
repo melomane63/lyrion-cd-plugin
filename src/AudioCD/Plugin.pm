@@ -61,6 +61,8 @@ use constant OFFSET_TIMEOUT => 60;    # s, the AccurateRip drive list is about 1
 use constant EJECT_DELAY   => 1.5;   # s, after interrupting a job, then eject
 use constant RUN_CMD_LIMIT => 10;    # s, cd-info is killed after this long (= Lookup CDTEXT_TIMEOUT)
 use constant EJECT_TRIES   => 20;    # at most this many attempts (every EJECT_DELAY) for processes to release the drive
+use constant CLOSE_POLL    => 1;     # s, drive status checks after the Load button closed the tray
+use constant CLOSE_TRIES   => 30;    # at most this many checks until the disc is ready (spin-up)
 
 my $UA = "AudioCD/$VERSION ( https://github.com/nas963/lyrion-cd-plugin )";
 
@@ -396,6 +398,23 @@ sub _eject {
 	return;
 }
 
+# Load button: closes the tray (eject -t, drives with a tray motor), then waits for the disc and loads it.
+sub _close_tray {
+	my $dev = _device();
+	Plugins::AudioCD::Eject::close_async($dev, warn => sub { $log->warn($_[0]) }, done => sub {
+		_sync_drive();
+		Plugins::AudioCD::Eject::wait_disc(
+			status  => sub { my ($cb) = @_; $DRIVE ? $DRIVE->request_status($dev, $cb) : $cb->(undef, 'helper') },
+			timer   => sub { _timer(@_); return },
+			delay   => CLOSE_POLL,
+			tries   => CLOSE_TRIES,
+			ready   => sub { $STATE->on_load if $STATE },
+			give_up => sub { $log->info("close tray: the drive did not report a disc ready") },
+		);
+	});
+	return;
+}
+
 # End of a rip: a short message on all players that are on.
 sub _notify {
 	my ($e) = @_;
@@ -630,6 +649,13 @@ sub _param {
 
 sub _cli_load {
 	my ($request) = @_;
+	# Load button (close:1): with no disc loaded and the drive free, the tray is closed first (eject -t); the disc
+	# is loaded when the drive reports it ready (udev usually loads it earlier; the same disc again is a no-op).
+	if (_param($request, 'close') && $STATE && $STATE->drive_busy eq 'none' && !$STATE->eject_pending
+		&& ($STATE->snapshot->{status} // '') !~ /^(?:ready|reading)\z/) {
+		_close_tray();
+		return _done($request, 1, undef, status => $STATE->snapshot->{status}, started => 1, closing => 1);
+	}
 	# The helper process reads the TOC: answer right away (started), state 'reading', the result arrives later
 	my ($ok, $err, $what) = $STATE->on_load(offline => _param($request, 'offline') ? 1 : 0, force => _param($request, 'force') ? 1 : 0);
 	_done($request, $ok, $err, status => $STATE->snapshot->{status}, ($what // '') eq 'started' ? (started => 1) : ());

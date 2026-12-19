@@ -58,6 +58,61 @@ sub eject_async {
 	return;
 }
 
+# close_async($dev, done => sub, [tool => $path|undef, spawn => sub(%a), warn => sub($msg)])
+# Closes the tray with `eject -t` (Load button). There is no ioctl fallback: drives without a tray motor
+# (USB slim) cannot close, and a failure is only warned. $done is called exactly once.
+sub close_async {
+	my ($dev, %o) = @_;
+	my $fired = 0;
+	my $warn = sub { $o{warn}->(@_) if $o{warn} };
+	my $finish = sub { return if $fired++; eval { $o{done}->() if $o{done}; 1 } or $warn->("close done: $@") };
+	my $tool = exists $o{tool} ? $o{tool} : do { require Plugins::AudioCD::Tools; Plugins::AudioCD::Tools::find('eject') };
+	unless ($tool) {
+		$warn->('close tray failed: the eject tool is not installed');
+		return $finish->();
+	}
+	require Plugins::AudioCD::Jobs;
+	my $spawn = $o{spawn} || sub { Plugins::AudioCD::Jobs->spawn(@_) };
+	my @tail;
+	my $job = eval {
+		$spawn->(
+			argv    => [ Plugins::AudioCD::Jobs::low_prio($tool, '-t', $dev) ],
+			on_line => sub { push @tail, $_[0]; shift @tail while @tail > 5 },
+			on_exit => sub {
+				my ($st) = @_;
+				$warn->("close $dev: status $st" . (@tail ? ': ' . join(' | ', @tail) : '')) if $st;
+				$finish->();
+			},
+		);
+	};
+	unless ($job) {
+		$warn->("close $dev: starting the eject tool failed" . ($@ ? ": $@" : ''));
+		$finish->();
+	}
+	return;
+}
+
+# wait_disc(status => sub($cb->($code, $err)), timer => sub($s, $cb), delay => $s, tries => N,
+#           ready => sub, give_up => sub)
+# After closing the tray: checks the drive status every $delay s. DISC_OK (4) -> ready; NO_DISC (1, closed
+# and empty) -> nothing; tray open, not ready or an error -> check again, give_up after tries checks.
+sub wait_disc {
+	my (%o) = @_;
+	my $tries = 0;
+	my $check;
+	$check = sub {
+		$o{status}->(sub {
+			my ($code) = @_;
+			if (defined $code && $code == 4) { undef $check; return $o{ready}->() }
+			if (defined $code && $code == 1) { undef $check; return }
+			if (++$tries >= $o{tries}) { undef $check; return $o{give_up}->() }
+			$o{timer}->($o{delay}, $check);
+		});
+	};
+	$o{timer}->($o{delay}, $check);
+	return;
+}
+
 # when_drive_free(busy => sub -> 0|1, timer => sub($s, $cb), delay => $s, tries => N,
 #                 run => sub, give_up => sub)
 # Delayed eject: a check every $delay s (the first after a pause, because stopped processes die
