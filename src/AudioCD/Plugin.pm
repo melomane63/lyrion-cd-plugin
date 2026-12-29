@@ -463,13 +463,6 @@ sub _register_menu {
 	return;
 }
 
-# Block in <prefs>/material-skin/custom.js that loads audiocd-material.js; the Unified Music block is not touched.
-sub _install_material_bridge {
-	my $dir = catdir(Slim::Utils::Prefs::dir(), 'material-skin');
-	eval { Plugins::AudioCD::MaterialBridge::install($dir); 1 } or $log->error("Material Skin block not installed: $@");
-	return;
-}
-
 # ---------- init / shutdown ----------
 
 sub initPlugin {
@@ -557,7 +550,6 @@ sub initPlugin {
 	Plugins::AudioCD::ProtocolHandler->set_cache($CACHE);
 
 	_register_menu();
-	_install_material_bridge();
 
 	# Web page (cover, item in Extras) and settings
 	require Plugins::AudioCD::Web;
@@ -606,6 +598,13 @@ sub initPlugin {
 	$SYNC = _timer(SYNC_INTERVAL, \&_sync_tick);
 
 	$log->info("AudioCD $VERSION: device " . _device() . ", cache $cdir, rips " . _rips_dir());
+	return;
+}
+
+# the item on Material's home page
+sub postinitPlugin {
+	my $dir = catdir(Slim::Utils::Prefs::dir(), 'material-skin');
+	eval { Plugins::AudioCD::MaterialBridge::load($dir); 1 } or $log->error("Material Skin script not set up: $@");
 	return;
 }
 

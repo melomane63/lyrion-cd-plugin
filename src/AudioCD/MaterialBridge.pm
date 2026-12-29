@@ -58,6 +58,21 @@ sub uninstall {
 	return _rewrite("$dir/custom.js", \&remove_custom_js, 0);
 }
 
+# load($dir) - has Material Skin load our script; for postinitPlugin, when Material is loaded too.
+# Material 6.5.1 and newer: registerPluginJS, and our block from an older version is removed from custom.js.
+# An older Material: the block in custom.js. No Material: nothing.
+# ?v= is the time of the script file: browsers keep the script for 7 days, so an update needs a new address.
+sub load {
+	my ($dir) = @_;
+
+	my $material = 'Plugins::MaterialSkin::Plugin';
+	return 0 unless $material->can('initPlugin');
+	my $register = $material->can('registerPluginJS') or return install($dir);
+	(my $file = __FILE__) =~ s{[^/\\]*\z}{HTML/EN/plugins/AudioCD/material/audiocd-material.js};
+	$register->('plugins/AudioCD/material/audiocd-material.js?v=' . ((stat $file)[9] // 0));
+	return uninstall($dir);
+}
+
 # Only ENOENT means "no file"; any other read error throws an exception (an existing file is never
 # overwritten if it was not read). The write is atomic: a temp file in the same folder, then rename;
 # on error the temp file is deleted, the original stays.
